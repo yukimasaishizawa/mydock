@@ -8,39 +8,7 @@ const MAX_TOTAL = 200 * 1024 * 1024;
 const MAX_COUNT = 2000;
 const MAX_PREVIEW = 2 * 1024 * 1024;
 const MIME_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
-const SAMPLE_FILES = [
-  {
-    id: 'demo-planning',
-    path: 'Samples/planning.md',
-    type: 'text/markdown',
-    source: 'planning.md',
-    text: '# My Dock — local planning\n\nDemo document. Replace these examples with your own files.\n\n## A calmer workspace\n- Choose one small focus for today.\n- Keep tasks, expenses, and work time together.\n- Store reference files in this browser.\n\n## Local by design\nFile contents are saved in IndexedDB on this browser and origin. They are not sent to GitHub or a cloud database. Export a backup before clearing browser data.\n\n## Your next step\nImport a file or folder, then explore Preview and Code.\n',
-  },
-  {
-    id: 'demo-welcome',
-    path: 'Samples/welcome.html',
-    type: 'text/html',
-    source: 'welcome.html',
-    text: '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Welcome to My Dock</title>\n<style>body{margin:0;padding:48px 24px;background:#f8f7f3;color:#39392f;font:16px/1.7 system-ui,sans-serif}main{max-width:640px;margin:auto;padding:36px;border:1px solid #e9e7df;border-radius:24px;background:#fffefb}h1{font:42px Georgia,serif}small{color:#89877e}button{border:0;border-radius:12px;background:#bf7155;color:white;padding:12px 18px;font:inherit}</style>\n</head>\n<body><main><small>MY DOCK · DEMO DOCUMENT</small><h1>Your day, in a calmer place.</h1><p>This is a local HTML sample. The preview runs in a sandbox without access to your Dock data.</p><button id="hello" type="button">A small reminder</button><p id="message" aria-live="polite"></p></main><script>document.getElementById("hello").addEventListener("click",()=>{document.getElementById("message").textContent="One small win is a good place to start.";});</script></body>\n</html>\n',
-  },
-  {
-    id: 'demo-focus-notes',
-    path: 'Samples/Notes/focus-notes.md',
-    type: 'text/markdown',
-    source: 'focus-notes.md',
-    text: '# Focus notes\n\nDemo notes — your own Japanese or English text is welcome.\n\n## Before starting\n- Pick one useful outcome.\n- Remove one distraction.\n- Leave room for a break.\n\n## End-of-session reflection\nWhat moved forward? What is the next small step?\n\n```text\nToday’s focus: one thing at a time.\n今日のメモ: 小さな一歩から。\n```\n',
-  },
-  {
-    id: 'demo-budget',
-    path: 'Samples/Finance/budget.csv',
-    type: 'text/csv',
-    source: 'budget.csv',
-    text: 'date,title,type,amount_jpy,category,account\n2026-11-01,Demo salary,income,240000,Salary,Bank\n2026-11-02,Demo groceries,expense,4200,Food,Cash\n2026-11-03,Demo train fare,expense,860,Transport,Cash\n2026-11-04,Demo notebook,expense,680,Shopping,Cash\n',
-  },
-];
-
 let dbPromise;
-let seedPromise;
 let currentPath = '';
 let search = '';
 let layout = 'grid';
@@ -74,7 +42,6 @@ function openDatabase() {
       db.onversionchange = () => {
         db.close();
         dbPromise = undefined;
-        seedPromise = undefined;
       };
       resolve(db);
     };
@@ -129,62 +96,6 @@ async function readRecords(db) {
     const request = tx.objectStore('files').getAll();
     request.onsuccess = () => result(request.result);
   });
-}
-
-async function ensureSeeded(db) {
-  if (seedPromise) return seedPromise;
-  seedPromise = (async () => {
-    // The marker lives in IndexedDB, so deleting every file does not reseed it.
-    if (!db.objectStoreNames.contains('metadata')) return;
-    const seeded = await transaction(db, ['metadata'], 'readonly', (tx, result) => {
-      const request = tx.objectStore('metadata').get('seeded');
-      request.onsuccess = () => result(Boolean(request.result));
-    });
-    if (seeded) return;
-    const existing = await readRecords(db);
-    const samples = existing.length
-      ? []
-      : await Promise.all(
-          SAMPLE_FILES.map(async (sample) => {
-            let text = sample.text;
-            try {
-              const response = await fetch(
-                new URL(`../files/samples/${sample.source}`, import.meta.url),
-              );
-              if (response.ok) text = await response.text();
-            } catch {
-              /* Embedded local samples also work offline on first use. */
-            }
-            const blob = new Blob([text], { type: sample.type });
-            return {
-              id: sample.id,
-              path: sample.path,
-              name: sample.path.split('/').pop(),
-              type: sample.type,
-              size: blob.size,
-              blob,
-              modified: Date.now(),
-            };
-          }),
-        );
-    await transaction(db, ['files', 'metadata'], 'readwrite', (tx) => {
-      const metadata = tx.objectStore('metadata');
-      const request = metadata.get('seeded');
-      request.onsuccess = () => {
-        if (request.result) return;
-        const store = tx.objectStore('files');
-        const count = store.count();
-        count.onsuccess = () => {
-          if (count.result === 0) samples.forEach((file) => store.put(file));
-          metadata.put({ key: 'seeded', at: Date.now() });
-        };
-      };
-    });
-  })().catch((error) => {
-    seedPromise = undefined;
-    throw error;
-  });
-  return seedPromise;
 }
 
 function validatePath(value) {
@@ -295,7 +206,6 @@ function cacheMetadata(files) {
 
 async function loadFiles() {
   const db = await openDatabase();
-  await ensureSeeded(db);
   const files = await readRecords(db);
   cacheMetadata(files);
   return files;
@@ -528,7 +438,6 @@ async function handleSelectedFiles(event, folderImport) {
     if (total > MAX_TOTAL) throw new Error('Import up to 200 MB at a time.');
     validateHierarchy(files);
     const db = await openDatabase();
-    await ensureSeeded(db);
     const existing = await readRecords(db);
     const byPath = new Map(existing.map((file) => [file.path, file]));
     const replacements = files.filter((file) => byPath.has(file.path));
