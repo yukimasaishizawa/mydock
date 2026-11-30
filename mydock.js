@@ -25,6 +25,7 @@ const knownTabs = ['dashboard', 'tasks', 'expenses', 'work', 'files'];
 let currentTab = knownTabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dashboard';
 let installPrompt = null;
 let rendering = false;
+let workspaceTransition = false;
 let accessLocked = false;
 let firebaseModule = null;
 let firebaseUser = null;
@@ -103,6 +104,7 @@ window.addEventListener('unhandledrejection', (e) => {
   toast(e.reason?.message || 'This action could not be completed. Please try again.');
 });
 subscribe(() => {
+  if (workspaceTransition) return;
   if (appStarted && ['dashboard', 'tasks'].includes(currentTab)) render();
 });
 function connection() {
@@ -330,18 +332,23 @@ function activateWorkspace(user) {
   firebaseUser = user || null;
   authReady = true;
   if (changed) {
-    firebaseUnsubscribe();
-    firebaseUnsubscribe = () => {};
-    selectWorkspace(nextUid);
-    if (user?.email && !getState().profile.email) {
-      update((state) => {
-        state.profile.email = user.email;
-      }, { preserveDemo: true });
-    }
+    workspaceTransition = true;
     try {
-      cleanup();
-    } catch (error) {
-      toast(error.message);
+      firebaseUnsubscribe();
+      firebaseUnsubscribe = () => {};
+      selectWorkspace(nextUid);
+      if (user?.email && !getState().profile.email) {
+        update((state) => {
+          state.profile.email = user.email;
+        }, { preserveDemo: true });
+      }
+      try {
+        cleanup();
+      } catch (error) {
+        toast(error.message);
+      }
+    } finally {
+      workspaceTransition = false;
     }
     appStarted = true;
     render();
