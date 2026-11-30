@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f8f7f3" />
+    <title>Work time · My Dock</title>
+    <link rel="stylesheet" href="../../style.css" />
+    <link rel="stylesheet" href="../tool.css" />
+    <script type="module" src="./work_time_tracker.js"></script>
+  </head>
+  <body class="tool-body">
+    <main id="work-tool" class="tool-page">
+      <header class="page-head tool-heading">
+        <div>
+          <p class="eyebrow">Make your time count</p>
+          <h1>Work time</h1>
+          <p>Local preview · ready for your workflow</p>
+        </div>
+        <button type="button" class="btn primary" id="add-shift">
+          <span data-icon="plus"></span> Add shift
+        </button>
+      </header>
+      <p id="tool-storage-error" class="tool-alert" role="alert" hidden></p>
+      <div id="work-demo" class="tool-demo" hidden>
+        Demo workspace · sample shifts. Manage demo data in My Dock settings.
+      </div>
+      <section class="card attendance-card" aria-labelledby="attendance-title">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">TODAY · LOCAL CLOCK</p>
+            <h2 id="attendance-title">Attendance</h2>
+            <p class="muted tool-small" id="attendance-status">Choose today’s schedule to begin.</p>
+          </div>
+          <div class="attendance-actions">
+            <button type="button" class="btn primary" id="clock-in">Clock in</button
+            ><button type="button" class="btn" id="clock-out" disabled>Clock out</button>
+          </div>
+        </div>
+        <div class="attendance-metrics">
+          <div>
+            <span class="tool-metric-label">Worked today</span><strong id="worked-today">0h</strong>
+          </div>
+          <div>
+            <span class="tool-metric-label">Schedule ends</span
+            ><strong id="scheduled-end-today">—</strong>
+          </div>
+        </div>
+        <div
+          class="attendance-track"
+          role="progressbar"
+          aria-label="Progress toward scheduled end"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <span id="attendance-progress"></span>
+        </div>
+        <p class="tool-small muted" id="attendance-progress-label">
+          Your progress appears after clock-in.
+        </p>
+      </section>
+      <section class="card overtime-card">
+        <div class="card-head">
+          <div>
+            <h2>Overtime log</h2>
+            <p class="muted tool-small">
+              After scheduled end and any short break, rounded up to 15-minute blocks at 1.25×
+              hourly rate.
+            </p>
+          </div>
+          <strong id="overtime-total">¥0</strong>
+        </div>
+        <div id="overtime-entries" class="overtime-entries"></div>
+      </section>
+      <section class="tool-monthbar" aria-label="Work month">
+        <div class="row">
+          <button type="button" class="icon-btn" id="work-prev" aria-label="Previous month">
+            <span data-icon="back"></span>
+          </button>
+          <label class="field tool-month-field" for="work-month"
+            ><span class="tool-sr-only">Month</span
+            ><input id="work-month" type="month" min="1900-01" max="9999-12" required
+          /></label>
+          <button type="button" class="icon-btn" id="work-next" aria-label="Next month">
+            <span data-icon="arrow"></span>
+          </button>
+          <button type="button" class="btn small ghost" id="work-current">This month</button>
+        </div>
+        <p class="muted tool-small" id="work-month-caption"></p>
+      </section>
+      <section
+        id="work-summary"
+        class="summary-grid tool-summary tool-work-summary"
+        aria-label="Monthly work totals"
+      ></section>
+      <div class="work-layout">
+        <section class="card tool-calendar-card" aria-labelledby="calendar-title">
+          <div class="card-head">
+            <h2 id="calendar-title">Your month, at a glance</h2>
+            <div class="tool-calendar-legend">
+              <span><i class="tool-status-dot planned"></i>Planned</span
+              ><span><i class="tool-status-dot completed"></i>Completed</span>
+            </div>
+          </div>
+          <p class="muted tool-small">Choose a day to see its shifts. Choose a shift to edit it.</p>
+          <div class="tool-calendar-weekdays" aria-hidden="true">
+            <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span
+            ><span>Sat</span><span>Sun</span>
+          </div>
+          <div
+            id="work-calendar"
+            class="calendar-grid tool-calendar"
+            aria-label="Monthly shift calendar"
+          ></div>
+        </section>
+        <aside class="work-sidebar">
+          <section class="card tool-rate-card" aria-labelledby="rate-title">
+            <div class="card-head">
+              <h2 id="rate-title">Your hourly rate</h2>
+              <span class="tool-entry-icon" data-icon="wallet"></span>
+            </div>
+            <form id="rate-form" novalidate>
+              <label class="field"
+                >JPY per hour<input
+                  id="hourly-rate"
+                  name="hourlyRate"
+                  type="number"
+                  min="0"
+                  max="1000000"
+                  step="1"
+                  inputmode="numeric"
+                  required
+              /></label>
+              <p id="rate-error" class="tool-form-error" role="alert" hidden></p>
+              <button type="submit" class="btn primary tool-rate-save">Save rate</button>
+            </form>
+            <p class="tool-small muted tool-entry-note">
+              The current rate applies to all estimates, including past months. Pay excludes taxes,
+              overtime premiums, and allowances.
+            </p>
+          </section>
+          <section class="tool-note">
+            <span data-icon="clock"></span>
+            <div>
+              <h3>Count the time that matters.</h3>
+              <p>
+                Net time is shift length minus unpaid breaks. An end time before the start is the
+                following day. A shift must be shorter than 24 hours.
+              </p>
+            </div>
+          </section>
+          <section class="tool-note">
+            <span data-icon="shield"></span>
+            <div>
+              <h3>Only on your device.</h3>
+              <p>
+                Changes update your Dashboard. My Dock removes shifts older than one calendar year
+                at startup; export a full backup from settings to keep an archive.
+              </p>
+            </div>
+          </section>
+        </aside>
+      </div>
+      <section class="card tool-shift-section" aria-labelledby="shifts-title">
+        <div class="card-head">
+          <div>
+            <h2 id="shifts-title">Month’s shifts</h2>
+            <p id="work-list-caption" class="tool-small muted"></p>
+          </div>
+          <div class="tool-actions">
+            <button type="button" class="btn small ghost" id="clear-day" hidden>
+              Show whole month</button
+            ><button type="button" class="btn small" id="add-selected-shift">
+              <span data-icon="plus"></span> Add shift
+            </button>
+          </div>
+        </div>
+        <form id="work-filters" class="tool-filters work-filters" role="search">
+          <label class="field tool-search"
+            >Search notes<input
+              id="shift-search"
+              type="search"
+              placeholder="Search shift notes…"
+              maxlength="500"
+          /></label>
+          <label class="field"
+            >Status<select id="shift-status-filter">
+              <option value="all">All shifts</option>
+              <option value="Planned">Planned</option>
+              <option value="Completed">Completed</option>
+            </select></label
+          >
+        </form>
+        <div id="work-shifts"></div>
+      </section>
+      <footer class="tool-footer">Net working time · JPY estimates · Local browser storage</footer>
+    </main>
+    <noscript><p class="card">Enable JavaScript to manage local work records.</p></noscript>
+  </body>
+</html>
