@@ -3,6 +3,7 @@ import { icon, escapeHTML, toast, modal, closeModal, emptyState } from '../../js
 import { renderAttendance, initializeAttendance } from './attendance.js';
 import { openBulkShift } from './bulk_shift.js';
 import { ensureWorkTask, overtimeForShift } from './work_time_logic.js';
+import { observeToolHeight } from '../../dock-utils.js';
 
 const root = document.getElementById('work-tool');
 const MAX_SHIFTS = 10000;
