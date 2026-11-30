@@ -1,4 +1,4 @@
-const CACHE = 'mydock-shell-__BUILD_HASH__';
+const CACHE = 'mydock-shell-__BUILD_HASH__-v2';
 const ROOT = new URL('./', self.location.href);
 const ASSETS = [
   './',
@@ -29,10 +29,6 @@ const ASSETS = [
   './tools/work_time_tracker/work_time_logic.js',
   './tools/work_time_tracker/attendance.js',
   './tools/work_time_tracker/bulk_shift.js',
-  './files/samples/planning.md',
-  './files/samples/welcome.html',
-  './files/samples/focus-notes.md',
-  './files/samples/budget.csv',
 ];
 self.addEventListener('install', (event) =>
   event.waitUntil(
