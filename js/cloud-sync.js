@@ -34,7 +34,18 @@ function restoreNullDefaults(raw) {
 }
 
 function fingerprint(state) {
-  return JSON.stringify(cloudSafeState(state));
+  const canonicalize = (value) => {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((key) => [key, canonicalize(value[key])]),
+      );
+    }
+    return value;
+  };
+  return JSON.stringify(canonicalize(cloudSafeState(state)));
 }
 
 function preserveDeviceLock(state, localState) {
@@ -79,6 +90,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
   let localDirty = false;
   let localVersion = 0;
   let lastWriteFingerprint = '';
+  let lastSyncedFingerprint = '';
   let stopped = false;
 
   const stop = () => {
@@ -91,6 +103,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
 
   const scheduleWrite = (delay = 650) => {
     if (stopped || !ready || applyingRemote) return;
+    if (lastSyncedFingerprint && fingerprint(getState()) === lastSyncedFingerprint) return;
     localDirty = true;
     localVersion += 1;
     clearTimeout(timer);
@@ -105,7 +118,8 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
     if (stopped || !ready) return;
     const version = localVersion;
     const state = cloudSafeState(getState());
-    lastWriteFingerprint = fingerprint(state);
+    const writeFingerprint = fingerprint(state);
+    lastWriteFingerprint = writeFingerprint;
     onStatus('syncing');
     try {
       await firebase.set(databaseRef, {
@@ -114,6 +128,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
         state,
       });
       if (stopped) return;
+      lastSyncedFingerprint = writeFingerprint;
       if (version === localVersion) localDirty = false;
       onStatus('synced');
     } catch (error) {
@@ -159,6 +174,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
         }
         const currentFingerprint = fingerprint(current);
         const mergedFingerprint = fingerprint(nextState);
+        lastSyncedFingerprint = remoteFingerprint;
         ready = true;
         if (mergedFingerprint !== currentFingerprint) {
           applyingRemote = true;
@@ -174,6 +190,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       }
 
       if (remoteFingerprint === lastWriteFingerprint) {
+        lastSyncedFingerprint = remoteFingerprint;
         if (!localDirty) onStatus('synced');
         return;
       }
@@ -181,6 +198,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
         // A local edit is still waiting to reach Firebase; retain both sides' distinct records.
         try {
           const combined = mergeInitial(current, remoteState);
+          lastSyncedFingerprint = remoteFingerprint;
           if (fingerprint(combined) !== fingerprint(current)) {
             applyingRemote = true;
             try {
@@ -203,6 +221,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
           applyingRemote = false;
         }
       }
+      lastSyncedFingerprint = remoteFingerprint;
       onStatus('synced');
     },
     (error) => onStatus('error', error),
