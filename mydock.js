@@ -6,7 +6,6 @@ import {
   formatDuration,
   dateKey,
   cleanup,
-  resetDemo,
   emptyWorkspace,
   validateState,
   selectWorkspace,
@@ -406,7 +405,14 @@ function settings() {
     <div class="divider"></div><h3>Keep a little peace of mind</h3><p class="muted small-text">Back up your entire workspace, including files. Browser storage can be cleared by your device. Imported backups replace existing data after confirmation.</p><div class="settings-actions"><button class="btn" id="backup-all">${icon('download', 15)} Export backup</button><button class="btn" id="restore-all">${icon('upload', 15)} Restore backup</button><input type="file" id="backup-input" accept="application/json,.json" hidden></div>
     <div class="divider"></div><h3>A space on your home screen</h3><p class="muted small-text">Install My Dock for an app-like, offline-ready workspace. On Safari, use Share → Add to Home Screen (iPhone), or File → Add to Dock (Mac). Other browsers may offer an install button in their address bar.</p><button class="btn" id="install-app">${icon('plus', 15)} Install My Dock</button>
     <div class="divider"></div><h3>Your local passcode</h3><p class="muted small-text">This is a convenience lock, not encryption or a cloud login. Forgotten passcodes cannot be recovered online. A trusted browser stays unlocked until you lock it.</p><div class="settings-actions"><button class="btn" id="lock-workspace">${icon('lock', 15)} Lock workspace</button><button class="btn" id="change-passcode">${icon('edit', 15)} Change passcode</button></div>
-    <div class="divider"></div><h3>Make it yours</h3><p class="muted small-text">${s.demo ? 'You are exploring a sample workspace. Start fresh to replace demo tasks, transactions and shifts with your own.' : 'This is your personal workspace.'} Completed tasks expire after 30 days; work records expire after one year, checked when you open the app.</p><div class="settings-actions"><button class="btn danger" id="start-fresh">Start fresh</button><button class="btn" id="reset-demo">Load sample data</button></div><p class="muted" style="font-size:10px;margin:20px 0 0">My Dock 1.0 · Saved on this origin · Weather by Open-Meteo<br>Files are kept in IndexedDB. Other data is kept in LocalStorage.</p>`,
+    <div class="divider"></div><h3>Make it yours</h3>
+    <p class="muted small-text">${s.demo
+      ? 'This workspace contains sample data from an earlier version. Start fresh to clear tasks, transactions and shifts.'
+      : 'This is your personal workspace.'} Completed tasks expire after 30 days; work records expire after one year, checked when you open the app.</p>
+    <div class="settings-actions">
+      <button class="btn danger" id="start-fresh">Start fresh</button>
+    </div>
+    <p class="muted" style="font-size:10px;margin:20px 0 0">My Dock 1.0 · Saved on this origin · Weather by Open-Meteo<br>Files are kept in IndexedDB. Other data is kept in LocalStorage.</p>`,
   );
   settingsBody = body;
   renderCloudAuth(body);
@@ -525,29 +531,13 @@ function settings() {
   body.querySelector('#start-fresh').onclick = async () => {
     if (
       window.confirm(
-        'Remove all sample/current tasks, transactions and shifts? Local files and your profile are kept. Export a backup first.',
+        'Remove all tasks, transactions, shifts and opening balances? Local files and your profile are kept. Export a backup first.',
       )
     ) {
       emptyWorkspace();
       closeModal();
       go('dashboard');
       toast('A fresh start. Your next small win awaits.');
-    }
-  };
-  body.querySelector('#reset-demo').onclick = () => {
-    if (
-      window.confirm(
-        'Replace current tasks, transactions and shifts with sample data? Local files and your profile are kept.',
-      )
-    ) {
-      const profile = getState().profile;
-      resetDemo();
-      update((s) => {
-        s.profile = profile;
-      });
-      closeModal();
-      go('dashboard');
-      toast('Sample workspace loaded.');
     }
   };
 }
