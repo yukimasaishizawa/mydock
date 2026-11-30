@@ -157,14 +157,17 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
           onStatus('error', new Error(`Local and cloud data could not be combined safely: ${error.message}`));
           return;
         }
-        ready = true;
-        applyingRemote = true;
-        try {
-          update((state) => Object.assign(state, nextState), { preserveDemo: true });
-        } finally {
-          applyingRemote = false;
-        }
+        const currentFingerprint = fingerprint(current);
         const mergedFingerprint = fingerprint(nextState);
+        ready = true;
+        if (mergedFingerprint !== currentFingerprint) {
+          applyingRemote = true;
+          try {
+            update((state) => Object.assign(state, nextState), { preserveDemo: true });
+          } finally {
+            applyingRemote = false;
+          }
+        }
         onStatus('synced');
         if (mergedFingerprint !== remoteFingerprint) scheduleWrite(0);
         return;
@@ -177,12 +180,14 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       if (localDirty) {
         // A local edit is still waiting to reach Firebase; retain both sides' distinct records.
         try {
-          const combined = mergeInitial(getState(), remoteState);
-          applyingRemote = true;
-          try {
-            update((state) => Object.assign(state, combined), { preserveDemo: true });
-          } finally {
-            applyingRemote = false;
+          const combined = mergeInitial(current, remoteState);
+          if (fingerprint(combined) !== fingerprint(current)) {
+            applyingRemote = true;
+            try {
+              update((state) => Object.assign(state, combined), { preserveDemo: true });
+            } finally {
+              applyingRemote = false;
+            }
           }
           scheduleWrite();
         } catch (error) {
@@ -190,11 +195,13 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
         }
         return;
       }
-      applyingRemote = true;
-      try {
-        update((state) => Object.assign(state, remoteState), { preserveDemo: true });
-      } finally {
-        applyingRemote = false;
+      if (fingerprint(current) !== remoteFingerprint) {
+        applyingRemote = true;
+        try {
+          update((state) => Object.assign(state, remoteState), { preserveDemo: true });
+        } finally {
+          applyingRemote = false;
+        }
       }
       onStatus('synced');
     },
