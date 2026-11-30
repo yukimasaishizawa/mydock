@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f8f7f3" />
+    <title>Expenses · My Dock</title>
+    <link rel="stylesheet" href="../../style.css" />
+    <link rel="stylesheet" href="../tool.css" />
+    <script type="module" src="./expense_manager.js"></script>
+  </head>
+  <body class="tool-body">
+    <main id="expense-tool" class="tool-page">
+      <header class="page-head tool-heading">
+        <div>
+          <p class="eyebrow">A little clarity for your money</p>
+          <h1>Expenses</h1>
+          <p>Local preview · ready for your workflow</p>
+        </div>
+        <div class="tool-actions">
+          <button type="button" class="btn" id="export-expenses">
+            <span data-icon="download"></span> Export JSON
+          </button>
+          <button type="button" class="btn" id="import-expenses">
+            <span data-icon="upload"></span> Import JSON
+          </button>
+          <input
+            id="expense-file"
+            type="file"
+            accept=".json,application/json"
+            hidden
+            aria-label="Choose an expense backup"
+          />
+        </div>
+      </header>
+      <p id="tool-storage-error" class="tool-alert" role="alert" hidden></p>
+      <div id="expense-demo" class="tool-demo" hidden>
+        Demo workspace · sample transactions. Manage demo data in My Dock settings.
+      </div>
+      <section class="tool-monthbar" aria-label="Expense month">
+        <div class="row">
+          <button type="button" class="icon-btn" id="expense-prev" aria-label="Previous month">
+            <span data-icon="back"></span>
+          </button>
+          <label class="field tool-month-field" for="expense-month"
+            ><span class="tool-sr-only">Month</span
+            ><input id="expense-month" type="month" min="1900-01" max="9999-12" required
+          /></label>
+          <button type="button" class="icon-btn" id="expense-next" aria-label="Next month">
+            <span data-icon="arrow"></span>
+          </button>
+          <button type="button" class="btn small ghost" id="expense-current">This month</button>
+        </div>
+        <p class="muted tool-small" id="expense-month-caption"></p>
+      </section>
+      <section
+        id="expense-summary"
+        class="summary-grid tool-summary"
+        aria-label="Monthly totals"
+      ></section>
+      <div class="expense-layout">
+        <div class="expense-main">
+          <section class="card tool-accounts" aria-labelledby="accounts-title">
+            <div class="card-head">
+              <h2 id="accounts-title">Your accounts</h2>
+              <button
+                type="button"
+                class="btn small ghost"
+                id="balance-toggle"
+                aria-pressed="false"
+              >
+                <span data-icon="eye"></span> Show balances
+              </button>
+            </div>
+            <div id="expense-accounts" class="tool-account-grid"></div>
+            <div class="tool-account-footer">
+              <p class="muted tool-small">
+                Opening balances + all recorded transactions. Hidden by default; this is screen
+                privacy, not encryption.
+              </p>
+              <button type="button" class="btn small ghost" id="edit-accounts">
+                <span data-icon="settings"></span> Opening balances
+              </button>
+            </div>
+          </section>
+          <section class="card tool-transactions" aria-labelledby="transactions-title">
+            <div class="card-head">
+              <h2 id="transactions-title">Transactions</h2>
+              <span id="expense-count" class="muted tool-small" aria-live="polite"></span>
+            </div>
+            <form id="expense-filters" class="tool-filters" role="search">
+              <label class="field tool-search"
+                >Search<input
+                  id="expense-search"
+                  type="search"
+                  placeholder="Search descriptions…"
+                  maxlength="120"
+              /></label>
+              <label class="field"
+                >Type<select id="expense-type-filter">
+                  <option value="all">All types</option>
+                  <option value="expense">Expenses</option>
+                  <option value="income">Income</option>
+                </select></label
+              >
+              <label class="field"
+                >Category<select id="expense-category-filter">
+                  <option value="all">All categories</option>
+                  <option>Food</option>
+                  <option>Transport</option>
+                  <option>Shopping</option>
+                  <option>Home</option>
+                  <option>Salary</option>
+                  <option>Other</option>
+                </select></label
+              >
+              <label class="field"
+                >Account<select id="expense-account-filter">
+                  <option value="all">All accounts</option>
+                  <option>Bank</option>
+                  <option>Cash</option>
+                  <option>Savings</option>
+                </select></label
+              >
+            </form>
+            <div id="expense-transactions"></div>
+            <div id="expense-filter-total" class="tool-list-footer"></div>
+            <button type="button" class="btn small ghost" id="expense-clear-filters" hidden>
+              Clear filters
+            </button>
+          </section>
+        </div>
+        <aside class="expense-sidebar">
+          <section class="card tool-entry" aria-labelledby="entry-title">
+            <div class="card-head">
+              <h2 id="entry-title">Add a transaction</h2>
+              <span class="tool-entry-icon" data-icon="plus"></span>
+            </div>
+            <form id="transaction-form" class="form-grid" novalidate>
+              <label class="field full"
+                >Description<input
+                  name="title"
+                  type="text"
+                  required
+                  maxlength="120"
+                  placeholder="What was it for?"
+                  autocomplete="off"
+              /></label>
+              <label class="field"
+                >Type<select name="type">
+                  <option value="expense">Expense</option>
+                  <option value="income">Income</option>
+                </select></label
+              >
+              <label class="field"
+                >Amount (JPY)<input
+                  name="amount"
+                  type="number"
+                  min="1"
+                  max="1000000000"
+                  step="1"
+                  required
+                  inputmode="numeric"
+                  placeholder="0"
+              /></label>
+              <label class="field"
+                >Category<select name="category">
+                  <option>Food</option>
+                  <option>Transport</option>
+                  <option>Shopping</option>
+                  <option>Home</option>
+                  <option>Salary</option>
+                  <option>Other</option>
+                </select></label
+              >
+              <label class="field"
+                >Account<select name="account">
+                  <option>Bank</option>
+                  <option>Cash</option>
+                  <option>Savings</option>
+                </select></label
+              >
+              <label class="field full"
+                >Date<input name="date" type="date" min="1900-01-01" max="9999-12-31" required
+              /></label>
+              <p id="transaction-error" class="tool-form-error full" role="alert" hidden></p>
+              <button type="submit" class="btn primary full">
+                <span data-icon="plus"></span> Add transaction
+              </button>
+            </form>
+            <p class="tool-small muted tool-entry-note">
+              Saved on this browser and reflected on your Dashboard. No cloud connection.
+            </p>
+          </section>
+          <section class="tool-note">
+            <span data-icon="shield"></span>
+            <div>
+              <h3>A backup is a good habit.</h3>
+              <p>
+                JSON exports include every month and opening balances. Import replaces only expense
+                data, after you confirm. Keep backups somewhere private.
+              </p>
+            </div>
+          </section>
+        </aside>
+      </div>
+      <footer class="tool-footer">
+        All amounts in JPY · Local browser storage · No automatic device sync
+      </footer>
+    </main>
+    <noscript><p class="card">Enable JavaScript to manage local transactions.</p></noscript>
+  </body>
+</html>
