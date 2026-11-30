@@ -46,136 +46,22 @@ export const money = (amount) =>
     currency: 'JPY',
     maximumFractionDigits: 0,
   }).format(amount);
-function day(offset) {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  return dateKey(d);
-}
 function seed() {
-  const task = (title, tag, due, status, elapsedMs) => ({
-    id: uid(),
-    title,
-    tag,
-    due,
-    status,
-    elapsedMs,
-    startedAt: null,
-    completedAt: status === 'Completed' ? Date.now() - 86400000 : null,
-    notes: '',
-    logs: [],
-    history: [],
-  });
-  const tasks = [
-    task('Design a little more intentionally', 'Work', day(0), 'Paused', 4500000),
-    task('Read a chapter, take a few notes', 'Study', day(0), 'Not started', 0),
-    task('Make time for a personal project', 'Hobby', day(1), 'Paused', 1800000),
-    task('Plan the week ahead', 'Work', day(2), 'Not started', 0),
-    task('Review this month’s goals', 'Study', day(-1), 'Completed', 3600000),
-    task('Organize the inspiration folder', 'Hobby', day(-2), 'Completed', 2700000),
-  ];
-  tasks[0].notes =
-    '# A more thoughtful workspace\n\nA small plan for a calmer day.\n\n- Review the current layout\n- Explore two directions\n- Make room for what matters\n\n```css\n.focus { color: #bf7155; }\n```';
-  tasks[0].logs = [
-    {
-      id: uid(),
-      text: 'Collected references and sketched the first direction.',
-      at: Date.now() - 7200000,
-    },
-  ];
-  const transactions = [
-    {
-      id: uid(),
-      title: 'A coffee & a quiet moment',
-      type: 'expense',
-      amount: 520,
-      category: 'Food',
-      account: 'Cash',
-      date: day(0),
-    },
-    {
-      id: uid(),
-      title: 'Groceries for the week',
-      type: 'expense',
-      amount: 3840,
-      category: 'Food',
-      account: 'Bank',
-      date: day(-1),
-    },
-    {
-      id: uid(),
-      title: 'Train to the city',
-      type: 'expense',
-      amount: 760,
-      category: 'Transport',
-      account: 'Cash',
-      date: day(-2),
-    },
-    {
-      id: uid(),
-      title: 'Monthly salary',
-      type: 'income',
-      amount: 185000,
-      category: 'Salary',
-      account: 'Bank',
-      date: day(-4),
-    },
-  ];
-  for (let i = 1; i < 6; i++) {
-    const d = new Date();
-    d.setMonth(d.getMonth() - i, 10);
-    const date = dateKey(d);
-    transactions.push(
-      {
-        id: uid(),
-        title: 'Monthly salary',
-        type: 'income',
-        amount: 165000 + i * 5500,
-        category: 'Salary',
-        account: 'Bank',
-        date,
-      },
-      {
-        id: uid(),
-        title: 'Monthly living expenses',
-        type: 'expense',
-        amount: 85000 + i * 6800,
-        category: 'Home',
-        account: 'Bank',
-        date,
-      },
-    );
-  }
-  const shifts = [];
-  const now = new Date();
-  const max = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  for (let i = 1; i <= max; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth(), i);
-    if ([1, 3, 5].includes(d.getDay()))
-      shifts.push({
-        id: uid(),
-        date: dateKey(d),
-        start: '09:00',
-        end: '17:00',
-        breakMinutes: 60,
-        status: i < now.getDate() ? 'Completed' : 'Planned',
-        note: 'Studio shift',
-      });
-  }
   return {
     version: 1,
-    demo: true,
-    profile: { name: 'Alex', email: '', passwordHash: '', salt: '' },
-    tasks,
-    focusId: tasks[0].id,
-    pinnedIds: [tasks[0].id],
-    transactions,
+    demo: false,
+    profile: { name: 'Friend', email: '', passwordHash: '', salt: '' },
+    tasks: [],
+    focusId: null,
+    pinnedIds: [],
+    transactions: [],
     accounts: [
-      { name: 'Bank', openingBalance: 42000 },
-      { name: 'Cash', openingBalance: 12000 },
-      { name: 'Savings', openingBalance: 230000 },
+      { name: 'Bank', openingBalance: 0 },
+      { name: 'Cash', openingBalance: 0 },
+      { name: 'Savings', openingBalance: 0 },
     ],
-    shifts,
-    hourlyRate: 1500,
+    shifts: [],
+    hourlyRate: 0,
   };
 }
 let memory;
@@ -277,9 +163,6 @@ export function accountBalance(state, name) {
       .filter((t) => t.account === name)
       .reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0)
   );
-}
-export function resetDemo() {
-  update((s) => Object.assign(s, seed()), { preserveDemo: true });
 }
 export function emptyWorkspace() {
   update((s) => {
