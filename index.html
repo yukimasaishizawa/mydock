@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f8f7f3" />
+    <meta
+      name="description"
+      content="My Dock — a calmer place for your tasks, notes, money, time and files. A private, local-first personal workspace."
+    />
+    <title>My Dock — Your personal harbor</title>
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/png" href="./files/applogo.png" />
+    <link rel="apple-touch-icon" href="./files/applogo.png" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#view">Skip to content</a>
+    <header class="site-header">
+      <a href="#dashboard" class="wordmark" aria-label="My Dock dashboard"
+        ><img src="./files/logo.png" alt="" width="38" height="38" /><span
+          >my dock<span class="brand-dot">.</span></span
+        ></a
+      >
+      <span class="header-caption">A little space for your everyday.</span>
+      <div class="header-actions">
+        <span class="connection" id="connection" title="Your data stays in this browser"
+          ><span class="status-dot"></span><span id="connection-text">Online</span></span
+        >
+        <span class="local-pill">Local workspace</span>
+        <button id="settings-btn" class="icon-btn" aria-label="Workspace settings"></button>
+        <button id="profile-btn" class="avatar" aria-label="Profile and workspace settings">
+          A
+        </button>
+      </div>
+    </header>
+    <main id="view" tabindex="-1" aria-label="Workspace content">
+      <div class="loading-state">Making room for your day…</div>
+    </main>
+    <nav class="dock" aria-label="Main navigation">
+      <button class="dock-item active" data-tab="dashboard" aria-current="page">
+        <img src="./files/dashboard.png" alt="" /><span>Dashboard</span>
+      </button>
+      <button class="dock-item" data-tab="tasks">
+        <img src="./files/task_management.png" alt="" /><span>Tasks</span>
+      </button>
+      <button class="dock-item" data-tab="expenses">
+        <img src="./files/expense_manager.png" alt="" /><span>Expenses</span>
+      </button>
+      <button class="dock-item" data-tab="work">
+        <img src="./files/work_time_tracker.png" alt="" /><span>Work time</span>
+      </button>
+      <button class="dock-item" data-tab="files">
+        <img src="./files/file.png" alt="" /><span>Files</span>
+      </button>
+    </nav>
+    <div id="toast-wrap" role="status" aria-live="polite"></div>
+    <script type="module" src="./mydock.js"></script>
+  </body>
+</html>
