@@ -299,8 +299,20 @@
 .tool-body .modal-body {
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+.bulk-shift-form,
+.bulk-shift-form > * {
+  min-width: 0;
+}
+.bulk-shift-form .bulk-time-field,
+.bulk-shift-form .bulk-time-field input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 760px) {
@@ -327,6 +339,7 @@
     align-items: center;
     justify-content: center;
     overflow-y: auto;
+    overflow-x: hidden;
     padding: max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom));
   }
 
