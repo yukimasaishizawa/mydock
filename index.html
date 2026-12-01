@@ -19,10 +19,13 @@
     <header class="site-header">
       <a href="#dashboard" class="wordmark" aria-label="My Dock dashboard"
         ><img src="./files/logo.png" alt="" width="38" height="38" /><span
-          >my dock<span class="brand-dot">.</span></span
+          >My Dock<span class="brand-dot">.</span></span
         ></a
       >
-      <span class="header-caption">A little space for your everyday.</span>
+      <div class="header-date-time" aria-label="Current date and time">
+        <span class="header-date" data-date></span>
+        <span class="header-clock" data-clock></span>
+      </div>
       <div class="header-actions">
         <span class="connection" id="connection" title="Your data stays in this browser"
           ><span class="status-dot"></span><span id="connection-text">Online</span></span
