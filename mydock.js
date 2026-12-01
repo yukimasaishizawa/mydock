@@ -136,36 +136,18 @@ function tick() {
     );
 }
 setInterval(tick, 1000);
-async function passwordHash(password, salt) {
-  if (!crypto.subtle)
-    throw new Error('Local passcodes require a secure browser context (HTTPS or localhost).');
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 120000, hash: 'SHA-256' },
-    key,
-    256,
-  );
-  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-function showAccess() {
+function showProfileSetup() {
   closeModal();
   if (document.querySelector('.auth-overlay')) return;
   const state = getState();
-  const exists = !!state.profile.passwordHash;
   const previousFocus = document.activeElement;
   setWorkspaceLocked(true);
   const el = document.createElement('div');
   el.className = 'auth-overlay';
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
-  el.setAttribute('aria-label', 'Local workspace access');
-  el.innerHTML = `<section class="auth-card"><img src="./files/logo.png" alt="My Dock"><div class="eyebrow">YOUR PERSONAL HARBOR</div><h1>${exists ? 'Back to your space.' : 'Make yourself at home.'}</h1><p>${exists ? 'Unlock your local workspace. Everything is right where you left it.' : 'A calmer place for your day. Set a local passcode once — this browser will remember you.'}</p><form id="access-form">${exists ? '' : `<label class="field">Your name<input name="name" value="${escapeHTML(state.profile.name)}" maxlength="60" required autocomplete="given-name"></label>`}<label class="field">${exists ? 'Passcode' : 'Create a passcode'}<input type="password" name="password" minlength="6" maxlength="128" required autocomplete="${exists ? 'current-password' : 'new-password'}" placeholder="At least 6 characters"></label><p id="access-error" role="alert" style="color:#b25246;display:none;margin:0"></p><button class="btn primary" type="submit">${exists ? 'Unlock my dock' : 'Open my dock'} ${icon('arrow', 15)}</button></form><p class="auth-note">${icon('shield', 12)} Browser-only access. No account is created online.<br>This convenience lock does not encrypt your stored data.</p></section>`;
+  el.setAttribute('aria-label', 'Set your display name');
+  el.innerHTML = `<section class="auth-card"><img src="./files/logo.png" alt="My Dock"><div class="eyebrow">YOUR PERSONAL HARBOR</div><h1>Make yourself at home.</h1><p>Choose a display name for your workspace. It will be saved on this device and remembered when you return.</p><form id="access-form"><label class="field">Your name<input name="name" value="${escapeHTML(state.profile.name)}" maxlength="60" required autocomplete="name"></label><p id="access-error" role="alert" style="color:#b25246;display:none;margin:0"></p><button class="btn primary" type="submit">Continue ${icon('arrow', 15)}</button></form><p class="auth-note">${icon('shield', 12)} This is only your local display name, not a Firebase sign-in. Firebase settings remain available separately.</p></section>`;
   document.body.append(el);
   document.body.style.overflow = 'hidden';
   const keepFocus = (event) => {
@@ -186,26 +168,18 @@ function showAccess() {
     }
   });
   const form = el.querySelector('form');
-  form.onsubmit = async (e) => {
-    e.preventDefault();
+  form.onsubmit = (event) => {
+    event.preventDefault();
     const button = form.querySelector('button');
     button.disabled = true;
     try {
-      const values = new FormData(form);
-      const p = String(values.get('password'));
-      const profile = getState().profile;
-      if (exists) {
-        if ((await passwordHash(p, profile.salt)) !== profile.passwordHash)
-          throw new Error('That passcode does not match. Please try again.');
-      } else {
-        const salt = crypto.randomUUID();
-        const hash = await passwordHash(p, salt);
-        update((s) => {
-          s.profile.name = String(values.get('name')).trim() || 'Friend';
-          s.profile.salt = salt;
-          s.profile.passwordHash = hash;
-        });
-      }
+      const name = String(new FormData(form).get('name') || '').trim();
+      if (!name) throw new Error('Enter your name.');
+      update((current) => {
+        current.profile.name = name;
+        delete current.profile.passwordHash;
+        delete current.profile.salt;
+      });
       setTrusted(true);
       document.removeEventListener('focusin', keepFocus);
       setWorkspaceLocked(false);
@@ -216,14 +190,10 @@ function showAccess() {
         ? previousFocus
         : document.getElementById('profile-btn')
       )?.focus();
-      toast(
-        exists
-          ? 'Welcome back. Your space is ready.'
-          : 'Your local workspace is ready. Make it yours.',
-      );
-    } catch (err) {
+      toast('Your name is saved on this device.');
+    } catch (error) {
       const message = form.querySelector('#access-error');
-      message.textContent = err.message;
+      message.textContent = error.message;
       message.style.display = 'block';
     } finally {
       button.disabled = false;
@@ -276,7 +246,7 @@ function renderCloudAuth(body = settingsBody) {
     return;
   }
   if (firebaseUser) {
-    panel.innerHTML = `<strong>Signed in as ${escapeHTML(firebaseUser.email || 'Firebase user')}</strong><p class="small-text">Your tasks, expenses, and work records sync under your account. Local passcode hashes and file contents are not uploaded.</p><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p><button class="btn small" type="button" id="firebase-sign-out">Sign out</button>`;
+    panel.innerHTML = `<strong>Signed in as ${escapeHTML(firebaseUser.email || 'Firebase user')}</strong><p class="small-text">Your tasks, expenses, and work records sync under your account. Files and local access settings are not uploaded.</p><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p><button class="btn small" type="button" id="firebase-sign-out">Sign out</button>`;
     panel.querySelector('#firebase-sign-out').onclick = async (event) => {
       event.currentTarget.disabled = true;
       try {
@@ -290,7 +260,7 @@ function renderCloudAuth(body = settingsBody) {
     };
     return;
   }
-  panel.innerHTML = `<strong>Sync this workspace with Firebase</strong><p class="small-text">Sign in to sync tasks, expenses, and work records privately to your own account. Files and local passcodes stay on this device.</p><form id="firebase-auth-form" class="form-grid"><label class="field full">Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label class="field full">Password<input name="password" type="password" autocomplete="current-password" minlength="6" maxlength="128" required></label><p class="small-text full" id="firebase-auth-error" role="alert" hidden></p><div class="full settings-actions"><button class="btn primary small" type="submit" name="action" value="signin">Sign in</button><button class="btn small" type="submit" name="action" value="create">Create account</button><button class="btn ghost small" type="submit" name="action" value="reset">Reset password</button></div></form><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p>`;
+  panel.innerHTML = `<strong>Sync this workspace with Firebase</strong><p class="small-text">Sign in to sync tasks, expenses, and work records privately to your own account. Files stay on this device.</p><form id="firebase-auth-form" class="form-grid"><label class="field full">Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label class="field full">Password<input name="password" type="password" autocomplete="current-password" minlength="6" maxlength="128" required></label><p class="small-text full" id="firebase-auth-error" role="alert" hidden></p><div class="full settings-actions"><button class="btn primary small" type="submit" name="action" value="signin">Sign in</button><button class="btn small" type="submit" name="action" value="create">Create account</button><button class="btn ghost small" type="submit" name="action" value="reset">Reset password</button></div></form><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p>`;
   panel.querySelector('button[value="reset"]').formNoValidate = true;
   panel.querySelector('#firebase-auth-form').onsubmit = async (event) => {
     event.preventDefault();
@@ -353,7 +323,7 @@ function activateWorkspace(user) {
     render();
     const frame = view.querySelector('iframe');
     if (frame) frame.contentWindow?.location.reload();
-    if (!trusted() || !getState().profile.passwordHash) showAccess();
+    if (!trusted()) showProfileSetup();
     if (user) {
       startCloudSync(user.uid, { onStatus: setCloudStatus })
         .then((stop) => {
@@ -400,11 +370,11 @@ function settings() {
     'Your workspace',
     `
     <div class="settings-note" id="cloud-auth-panel"></div>
-    <div class="settings-note">${icon('shield', 18)} <strong>Local-first privacy.</strong><br>Without signing in, your workspace stays in this browser. When signed in, tasks, expenses, and work records sync to your Firebase account. Files and local passcode hashes remain on this device. Preview and the published site have separate storage.</div>
-    <form id="profile-form" class="form-grid"><label class="field">Your name<input name="name" value="${escapeHTML(s.profile.name)}" maxlength="60" required></label><label class="field">Profile email (optional; syncs with this workspace)<input name="email" type="email" value="${escapeHTML(s.profile.email || '')}"></label><div class="full"><button class="btn primary small">Save profile</button></div></form>
-    <div class="divider"></div><h3>Keep a little peace of mind</h3><p class="muted small-text">Back up your entire workspace, including files. Browser storage can be cleared by your device. Imported backups replace existing data after confirmation.</p><div class="settings-actions"><button class="btn" id="backup-all">${icon('download', 15)} Export backup</button><button class="btn" id="restore-all">${icon('upload', 15)} Restore backup</button><input type="file" id="backup-input" accept="application/json,.json" hidden></div>
+    <div class="settings-note">${icon('shield', 18)} <strong>Local-first privacy.</strong><br>Without signing in, your workspace stays in this browser. When signed in, tasks, expenses, and work records sync to your Firebase account. Files remain on this device. Preview and the published site have separate storage.</div>
+    <p class="muted small-text">Your name is saved on this device and reused on future visits. It can be changed here at any time.</p><form id="profile-form" class="form-grid"><label class="field">Your name<input name="name" value="${escapeHTML(s.profile.name)}" maxlength="60" required></label><label class="field">Profile email (optional; syncs with this workspace)<input name="email" type="email" value="${escapeHTML(s.profile.email || '')}"></label><div class="full"><button class="btn primary small">Save profile</button></div></form>
+    <div class="divider"></div><h3>Keep a little peace of mind</h3><p class="muted small-text">Back up your entire workspace, including files. Browser storage can be cleared by your device. Imported backups replace existing data after confirmation.</p><div class="settings-actions"><button class="btn" id="backup-all">${icon('upload', 15)} Export backup</button><button class="btn" id="restore-all">${icon('download', 15)} Restore backup</button><input type="file" id="backup-input" accept="application/json,.json" hidden></div>
     <div class="divider"></div><h3>A space on your home screen</h3><p class="muted small-text">Install My Dock for an app-like, offline-ready workspace. On Safari, use Share → Add to Home Screen (iPhone), or File → Add to Dock (Mac). Other browsers may offer an install button in their address bar.</p><button class="btn" id="install-app">${icon('plus', 15)} Install My Dock</button>
-    <div class="divider"></div><h3>Your local passcode</h3><p class="muted small-text">This is a convenience lock, not encryption or a cloud login. Forgotten passcodes cannot be recovered online. A trusted browser stays unlocked until you lock it.</p><div class="settings-actions"><button class="btn" id="lock-workspace">${icon('lock', 15)} Lock workspace</button><button class="btn" id="change-passcode">${icon('edit', 15)} Change passcode</button></div>
+    <div class="divider"></div><h3>Local access</h3><p class="muted small-text">No local password is used. Anyone with access to this browser profile can open its local data. Firebase authentication remains separate.</p>
     <div class="divider"></div><h3>Make it yours</h3>
     <p class="muted small-text">${s.demo
       ? 'This workspace contains sample data from an earlier version. Start fresh to clear tasks, transactions and shifts.'
@@ -430,14 +400,12 @@ function settings() {
     b.disabled = true;
     try {
       const state = structuredClone(getState());
-      state.profile.passwordHash = '';
-      state.profile.salt = '';
       const files = await exportFiles();
       downloadJSON(
         { format: 'mydock-backup', version: 1, exportedAt: new Date().toISOString(), state, files },
         `mydock-backup-${dateKey()}.json`,
       );
-      toast('Backup downloaded. Your passcode is not included.');
+      toast('Backup downloaded.');
     } catch (err) {
       toast(err.message);
     } finally {
@@ -463,10 +431,7 @@ function settings() {
         )
       )
         return;
-      const old = getState();
       const oldFiles = await exportFiles();
-      restored.profile.passwordHash = old.profile.passwordHash;
-      restored.profile.salt = old.profile.salt;
       try {
         await importFiles(backup.files);
         update((s) => Object.assign(s, restored));
@@ -496,37 +461,6 @@ function settings() {
       toast(
         'Use your browser’s install menu. On Safari: Share → Add to Home Screen, or File → Add to Dock.',
       );
-  };
-  body.querySelector('#lock-workspace').onclick = () => {
-    setTrusted(false);
-    relockBalances();
-    render();
-    showAccess();
-  };
-  body.querySelector('#change-passcode').onclick = () => {
-    const form = modal(
-      'Change local passcode',
-      `<form class="form-grid" id="passcode-form"><label class="field full">Current passcode<input name="current" type="password" required autocomplete="current-password"></label><label class="field full">New passcode<input name="next" type="password" minlength="6" maxlength="128" required autocomplete="new-password"></label><div class="full"><button class="btn primary">Update passcode</button></div></form>`,
-    ).querySelector('form');
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      try {
-        const f = new FormData(form);
-        const p = getState().profile;
-        if ((await passwordHash(String(f.get('current')), p.salt)) !== p.passwordHash)
-          throw new Error('Current passcode does not match.');
-        const salt = crypto.randomUUID(),
-          hash = await passwordHash(String(f.get('next')), salt);
-        update((s) => {
-          s.profile.salt = salt;
-          s.profile.passwordHash = hash;
-        });
-        closeModal();
-        toast('Local passcode updated.');
-      } catch (err) {
-        toast(err.message);
-      }
-    };
   };
   body.querySelector('#start-fresh').onclick = async () => {
     if (
