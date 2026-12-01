@@ -4,6 +4,66 @@ const stateKey = () => {
   const userId = sessionStorage.getItem(ACTIVE_USER_KEY);
   return userId ? `${KEY}:user:${userId}` : KEY;
 };
+const FINANCE_READY_KEY = 'mydock:finance-cloud-ready:v1';
+const FINANCE_ONLY_PREFIX = 'mydock:finance-cloud-only:v1:';
+let financeCloudOnly = false;
+let financeCloudReady = false;
+const financeOnlyKey = () => `${FINANCE_ONLY_PREFIX}${stateKey()}`;
+function isFinanceCloudOnly() {
+  try {
+    return financeCloudOnly || localStorage.getItem(financeOnlyKey()) === '1';
+  } catch {
+    return financeCloudOnly;
+  }
+}
+export function isFinanceCloudReady() {
+  if (financeCloudReady) return true;
+  try {
+    const userId = sessionStorage.getItem(ACTIVE_USER_KEY);
+    return !!userId && localStorage.getItem(FINANCE_READY_KEY) === userId;
+  } catch {
+    return false;
+  }
+}
+function withoutLocalFinance(state) {
+  const copy = structuredClone(state);
+  copy.transactions = [];
+  copy.accounts = (copy.accounts || []).map((account) => ({
+    name: account.name,
+    openingBalance: 0,
+  }));
+  return copy;
+}
+function scrubCurrentWorkspaceFinance() {
+  const raw = localStorage.getItem(stateKey());
+  if (!raw) return;
+  localStorage.setItem(stateKey(), JSON.stringify(withoutLocalFinance(JSON.parse(raw))));
+}
+export function setFinanceCloudReady(ready) {
+  financeCloudReady = false;
+  try {
+    const userId = sessionStorage.getItem(ACTIVE_USER_KEY);
+    if (ready) {
+      localStorage.setItem(`${FINANCE_ONLY_PREFIX}${stateKey()}`, '1');
+      financeCloudOnly = true;
+      scrubCurrentWorkspaceFinance();
+      if (userId) localStorage.setItem(FINANCE_READY_KEY, userId);
+      financeCloudReady = true;
+    } else {
+      localStorage.removeItem(FINANCE_READY_KEY);
+    }
+  } catch {
+    financeCloudOnly = financeCloudOnly || !!ready;
+    financeCloudReady = false;
+    try {
+      localStorage.removeItem(FINANCE_READY_KEY);
+    } catch {}
+    if (ready) announceError('Firebase-only expense storage could not clear the browser cache.');
+  }
+  window.dispatchEvent(
+    new CustomEvent('dock:finance-cloud-status', { detail: { ready: !!ready } }),
+  );
+}
 
 export function workspaceStorageKey() {
   return stateKey();
@@ -20,8 +80,16 @@ export function selectWorkspace(userId = null) {
   }
   if (userId) sessionStorage.setItem(ACTIVE_USER_KEY, userId);
   else sessionStorage.removeItem(ACTIVE_USER_KEY);
+  try {
+    localStorage.removeItem(FINANCE_READY_KEY);
+    financeCloudOnly = localStorage.getItem(financeOnlyKey()) === '1';
+  } catch {
+    financeCloudOnly = false;
+  }
+  financeCloudReady = false;
   memory = undefined;
   window.dispatchEvent(new CustomEvent('dock:change'));
+  window.dispatchEvent(new CustomEvent('dock:finance-cloud-status', { detail: { ready: false } }));
   return getState();
 }
 
@@ -68,6 +136,28 @@ let memory;
 function announceError(message) {
   window.dispatchEvent(new CustomEvent('dock:storage-error', { detail: message }));
 }
+export function pruneExpiredTransactions(state, now = new Date()) {
+  if (!Array.isArray(state.transactions)) return false;
+  const cutoff = new Date(now);
+  cutoff.setFullYear(cutoff.getFullYear() - 1);
+  const cutoffKey = dateKey(cutoff);
+  const expired = state.transactions.filter((transaction) => transaction.date < cutoffKey);
+  if (!expired.length) return false;
+  const netByAccount = new Map();
+  for (const transaction of expired) {
+    const amount = transaction.type === 'income' ? transaction.amount : -transaction.amount;
+    netByAccount.set(
+      transaction.account,
+      (netByAccount.get(transaction.account) || 0) + amount,
+    );
+  }
+  state.accounts = state.accounts.map((account) => ({
+    ...account,
+    openingBalance: account.openingBalance + (netByAccount.get(account.name) || 0),
+  }));
+  state.transactions = state.transactions.filter((transaction) => transaction.date >= cutoffKey);
+  return true;
+}
 export function getState() {
   try {
     const raw = localStorage.getItem(stateKey());
@@ -95,6 +185,19 @@ export function getState() {
         data.tasks.some((task) => task.id === id && task.status !== 'Completed'),
       );
       data.focusId = data.pinnedIds[0] || null;
+      if (isFinanceCloudOnly()) {
+        if (memory) {
+          data.transactions = structuredClone(memory.transactions);
+          data.accounts = structuredClone(memory.accounts);
+        } else {
+          const hadLocalFinance = data.transactions.length > 0 ||
+            data.accounts.some((account) => account.openingBalance !== 0);
+          data.transactions = [];
+          data.accounts = data.accounts.map((account) => ({ ...account, openingBalance: 0 }));
+          if (hadLocalFinance)
+            localStorage.setItem(stateKey(), JSON.stringify(withoutLocalFinance(data)));
+        }
+      }
       memory = data;
       return data;
     }
@@ -112,15 +215,38 @@ export function getState() {
 export function update(mutator, { preserveDemo = false } = {}) {
   const state = getState();
   mutator(state);
+  pruneExpiredTransactions(state);
   if (!preserveDemo) state.demo = false;
   try {
-    localStorage.setItem(stateKey(), JSON.stringify(state));
+    const localState = isFinanceCloudOnly() ? withoutLocalFinance(state) : state;
+    localStorage.setItem(stateKey(), JSON.stringify(localState));
     memory = state;
   } catch {
     throw new Error(
       'Your changes could not be saved. Storage may be full or blocked. Export a backup first.',
     );
   }
+  window.dispatchEvent(new CustomEvent('dock:change'));
+  if (isFinanceCloudOnly() && isFinanceCloudReady() && window.parent !== window) {
+    window.parent.postMessage(
+      {
+        type: 'mydock:finance-update',
+        transactions: structuredClone(state.transactions),
+        accounts: structuredClone(state.accounts),
+      },
+      window.location.origin,
+    );
+  }
+  return state;
+}
+export function hydrateFinanceState(transactions, accounts) {
+  const state = validateState({
+    ...getState(),
+    transactions: structuredClone(transactions),
+    accounts: structuredClone(accounts),
+  });
+  pruneExpiredTransactions(state);
+  memory = state;
   window.dispatchEvent(new CustomEvent('dock:change'));
   return state;
 }

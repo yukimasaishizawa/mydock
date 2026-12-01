@@ -1,4 +1,11 @@
-import { getState, subscribe, update, validateState } from './storage.js';
+import {
+  getState,
+  dateKey,
+  pruneExpiredTransactions,
+  subscribe,
+  update,
+  validateState,
+} from './storage.js';
 
 function cloudSafeState(state) {
   const copy = structuredClone(state);
@@ -70,6 +77,15 @@ function mergeInitial(localState, remoteState) {
   return validateState(merged);
 }
 
+function mergeWithExpiredRemoteDedup(localState, remoteState, expiredRemoteIds) {
+  if (!expiredRemoteIds.size) return mergeInitial(localState, remoteState);
+  const localCopy = structuredClone(localState);
+  localCopy.transactions = localCopy.transactions.filter(
+    (transaction) => !expiredRemoteIds.has(transaction.id),
+  );
+  return mergeInitial(localCopy, remoteState);
+}
+
 export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
   const firebase = await import('../script.js');
   const databaseRef = firebase.userWorkspaceRef(userId);
@@ -97,6 +113,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
     if (lastSyncedFingerprint && fingerprint(getState()) === lastSyncedFingerprint) return;
     localDirty = true;
     localVersion += 1;
+    onStatus('syncing');
     clearTimeout(timer);
     timer = setTimeout(() => writeCurrentState(), delay);
   };
@@ -111,7 +128,6 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
     const state = cloudSafeState(getState());
     const writeFingerprint = fingerprint(state);
     lastWriteFingerprint = writeFingerprint;
-    onStatus('syncing');
     try {
       await firebase.set(databaseRef, {
         schemaVersion: 1,
@@ -139,7 +155,6 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       if (!snapshot.exists() || !snapshot.val()?.state) {
         if (!ready) {
           ready = true;
-          onStatus('synced');
           scheduleWrite(0);
         }
         return;
@@ -153,18 +168,28 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
         return;
       }
 
+      const rawRemoteFingerprint = fingerprint(remoteState);
+      const cutoff = new Date();
+      cutoff.setFullYear(cutoff.getFullYear() - 1);
+      const cutoffKey = dateKey(cutoff);
+      const expiredRemoteIds = new Set(
+        remoteState.transactions
+          .filter((transaction) => transaction.date < cutoffKey)
+          .map((transaction) => transaction.id),
+      );
+      const remoteNeedsCleanup = pruneExpiredTransactions(remoteState);
       const remoteFingerprint = fingerprint(remoteState);
       if (!ready) {
         let nextState;
         try {
-          nextState = mergeInitial(current, remoteState);
+          nextState = mergeWithExpiredRemoteDedup(current, remoteState, expiredRemoteIds);
         } catch (error) {
           onStatus('error', new Error(`Local and cloud data could not be combined safely: ${error.message}`));
           return;
         }
         const currentFingerprint = fingerprint(current);
         const mergedFingerprint = fingerprint(nextState);
-        lastSyncedFingerprint = remoteFingerprint;
+        lastSyncedFingerprint = rawRemoteFingerprint;
         ready = true;
         if (mergedFingerprint !== currentFingerprint) {
           applyingRemote = true;
@@ -174,21 +199,21 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
             applyingRemote = false;
           }
         }
-        onStatus('synced');
-        if (mergedFingerprint !== remoteFingerprint) scheduleWrite(0);
+        if (remoteNeedsCleanup || mergedFingerprint !== remoteFingerprint) scheduleWrite(0);
+        else onStatus('synced');
         return;
       }
 
-      if (remoteFingerprint === lastWriteFingerprint) {
-        lastSyncedFingerprint = remoteFingerprint;
+      if (rawRemoteFingerprint === lastWriteFingerprint) {
+        lastSyncedFingerprint = rawRemoteFingerprint;
         if (!localDirty) onStatus('synced');
         return;
       }
       if (localDirty) {
         // A local edit is still waiting to reach Firebase; retain both sides' distinct records.
         try {
-          const combined = mergeInitial(current, remoteState);
-          lastSyncedFingerprint = remoteFingerprint;
+          const combined = mergeWithExpiredRemoteDedup(current, remoteState, expiredRemoteIds);
+          lastSyncedFingerprint = rawRemoteFingerprint;
           if (fingerprint(combined) !== fingerprint(current)) {
             applyingRemote = true;
             try {
@@ -211,8 +236,9 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
           applyingRemote = false;
         }
       }
-      lastSyncedFingerprint = remoteFingerprint;
-      onStatus('synced');
+      lastSyncedFingerprint = rawRemoteFingerprint;
+      if (remoteNeedsCleanup) scheduleWrite(0);
+      else onStatus('synced');
     },
     (error) => onStatus('error', error),
   );
