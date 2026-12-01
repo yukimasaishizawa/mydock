@@ -67,8 +67,8 @@ export function openBulkShift(defaultDate) {
         <div class="bulk-selection-heading"><span>Selected dates</span><span data-bulk-count></span></div>
         <div class="bulk-date-list" data-bulk-dates aria-live="polite"></div>
       </div>
-      <label class="field bulk-time-field">Start time (HHMM)<input name="start" type="text" inputmode="numeric" maxlength="5" value="0900" placeholder="e.g. 0900" autocomplete="off" required></label>
-      <label class="field bulk-time-field">Scheduled end (HHMM)<input name="end" type="text" inputmode="numeric" maxlength="5" value="1700" placeholder="e.g. 1700" autocomplete="off" required></label>
+      <label class="field bulk-time-field">Start time (HHMM)<input name="start" type="text" inputmode="numeric" maxlength="5" value="" placeholder="e.g. 0900" autocomplete="off" required></label>
+      <label class="field bulk-time-field">Scheduled end (HHMM)<input name="end" type="text" inputmode="numeric" maxlength="5" value="" placeholder="e.g. 1700" autocomplete="off" required></label>
       <label class="field">Planned break (minutes)<input name="breakMinutes" type="number" min="0" value="60" step="1" required></label>
       <label class="field">Note (optional)<input name="note" maxlength="500" placeholder="Location or project"></label>
       <p class="muted tool-small full">A Work task will be created for each date. Clock-in starts its timer; clock-out completes it.</p>
@@ -90,9 +90,10 @@ export function openBulkShift(defaultDate) {
 
   formatNumericTime(startInput);
   formatNumericTime(endInput);
-  breakInput.value = String(
-    requiredBreakMinutes(spanMinutes(startInput.value, endInput.value)),
-  );
+  if (validTime(startInput.value) && validTime(endInput.value))
+    breakInput.value = String(
+      requiredBreakMinutes(spanMinutes(startInput.value, endInput.value)),
+    );
   breakInput.addEventListener('input', () => {
     breakEdited = true;
   });
