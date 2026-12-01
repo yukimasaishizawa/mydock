@@ -34,6 +34,16 @@ const spanMinutes = (start, end) => {
   let span = endHour * 60 + endMinute - startHour * 60 - startMinute;
   return span < 0 ? span + 1440 : span;
 };
+const formatNumericTime = (input) => {
+  const digits = input.value.replace(/\D/g, '').slice(0, 4);
+  if (digits.length !== 4) {
+    input.value = digits;
+    return;
+  }
+  const hour = Number(digits.slice(0, 2));
+  const minute = Number(digits.slice(2));
+  input.value = hour < 24 && minute < 60 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
+};
 
 export function openBulkShift(defaultDate) {
   const dates = new Set(validDate(defaultDate) ? [defaultDate] : []);
@@ -57,8 +67,8 @@ export function openBulkShift(defaultDate) {
         <div class="bulk-selection-heading"><span>Selected dates</span><span data-bulk-count></span></div>
         <div class="bulk-date-list" data-bulk-dates aria-live="polite"></div>
       </div>
-      <label class="field">Start time<input name="start" type="time" value="09:00" required></label>
-      <label class="field">Scheduled end<input name="end" type="time" value="17:00" required></label>
+      <label class="field bulk-time-field">Start time (HHMM)<input name="start" type="text" inputmode="numeric" maxlength="5" value="0900" placeholder="e.g. 0900" autocomplete="off" required></label>
+      <label class="field bulk-time-field">Scheduled end (HHMM)<input name="end" type="text" inputmode="numeric" maxlength="5" value="1700" placeholder="e.g. 1700" autocomplete="off" required></label>
       <label class="field">Planned break (minutes)<input name="breakMinutes" type="number" min="0" value="60" step="1" required></label>
       <label class="field">Note (optional)<input name="note" maxlength="500" placeholder="Location or project"></label>
       <p class="muted tool-small full">A Work task will be created for each date. Clock-in starts its timer; clock-out completes it.</p>
@@ -73,11 +83,15 @@ export function openBulkShift(defaultDate) {
   const count = content.querySelector('[data-bulk-count]');
   const submit = form.querySelector('[type="submit"]');
   const error = content.querySelector('#bulk-shift-error');
+  const startInput = form.elements.start;
+  const endInput = form.elements.end;
   const breakInput = form.elements.breakMinutes;
   let breakEdited = false;
 
+  formatNumericTime(startInput);
+  formatNumericTime(endInput);
   breakInput.value = String(
-    requiredBreakMinutes(spanMinutes(form.elements.start.value, form.elements.end.value)),
+    requiredBreakMinutes(spanMinutes(startInput.value, endInput.value)),
   );
   breakInput.addEventListener('input', () => {
     breakEdited = true;
@@ -88,8 +102,12 @@ export function openBulkShift(defaultDate) {
         requiredBreakMinutes(spanMinutes(form.elements.start.value, form.elements.end.value)),
       );
   };
-  form.elements.start.addEventListener('input', updateDefaultBreak);
-  form.elements.end.addEventListener('input', updateDefaultBreak);
+  [startInput, endInput].forEach((input) => {
+    input.addEventListener('input', () => {
+      formatNumericTime(input);
+      updateDefaultBreak();
+    });
+  });
 
   const drawCalendar = () => {
     const [year, monthNumber] = month.split('-').map(Number);
