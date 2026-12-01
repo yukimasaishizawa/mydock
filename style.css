@@ -209,3 +209,31 @@ svg { flex-shrink: 0; vertical-align: middle; }
 /* Tool frames grow to their measured content height on desktop and mobile. */
 .tool-frame { display: block; width: 100%; border: 0; height: 900px; min-height: 620px; }
 @media (max-width: 760px) { .tool-frame { height: 900px; min-height: 620px; } }
+
+
+/* Keep iPhone text inputs at the no-auto-zoom size and keep task filters compact. */
+@media (max-width: 760px) {
+  body input:not([type="checkbox"]):not([type="radio"]),
+  body select,
+  body textarea {
+    font-size: 16px !important;
+  }
+
+  .task-toolbar > .segmented {
+    align-self: flex-start;
+    width: max-content;
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+
+  .task-toolbar > .segmented button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+}
+
+.auth-card {
+  width: min(430px, 100%);
+}
