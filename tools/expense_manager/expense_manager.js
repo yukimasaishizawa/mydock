@@ -1,4 +1,14 @@
-import { getState, update, subscribe, uid, dateKey, money } from '../../js/storage.js';
+import {
+  getState,
+  hydrateFinanceState,
+  isFinanceCloudReady,
+  setFinanceCloudReady,
+  subscribe,
+  uid,
+  dateKey,
+  money,
+  update,
+} from '../../js/storage.js';
 import { icon, escapeHTML, toast, modal, closeModal, emptyState } from '../../js/ui.js';
 import { observeToolHeight } from '../../dock-utils.js';
 
@@ -11,6 +21,7 @@ const root = document.getElementById('expense-tool');
 let month = dateKey().slice(0, 7);
 let balancesVisible = false;
 let filters = { search: '', type: 'all', category: 'all', account: 'all' };
+let firebaseSyncStatus = 'local';
 
 function isDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -116,7 +127,19 @@ function showError(element, message) {
   element.hidden = !message;
 }
 
+function isExpenseEditingReady() {
+  return navigator.onLine && isFinanceCloudReady();
+}
+
 function save(mutator, message, errorElement) {
+  if (!isExpenseEditingReady()) {
+    const text = navigator.onLine
+      ? 'Connect to Firebase and wait for sync before changing expense data.'
+      : 'Reconnect to the internet and wait for Firebase sync before changing expense data.';
+    if (errorElement) showError(errorElement, text);
+    else toast(text);
+    return false;
+  }
   try {
     update(mutator);
     if (errorElement) showError(errorElement, '');
@@ -203,10 +226,39 @@ function renderTransactions(state = getState()) {
     .reduce((sum, row) => sum + row.amount, 0);
   root.querySelector('#expense-filter-total').innerHTML =
     `<span>${active ? 'Filtered' : 'Listed'} income <strong>${safeText(money(income))}</strong></span><span>Expenses <strong>${safeText(money(expense))}</strong></span><span>Net <strong>${safeText(money(income - expense))}</strong></span>`;
+  target.querySelectorAll('[data-delete-transaction]').forEach(
+    (button) => (button.disabled = !isExpenseEditingReady()),
+  );
 }
 
 function render(state = getState()) {
   if (!root) return;
+  const cloudReady = isExpenseEditingReady();
+  const cloudStatus = root.querySelector('#expense-cloud-status');
+  cloudStatus.hidden = cloudReady;
+  if (!navigator.onLine) {
+    cloudStatus.textContent =
+      'You are offline. Expense editing is locked until the internet and Firebase sync are restored.';
+  } else if (firebaseSyncStatus === 'error') {
+    cloudStatus.textContent =
+      'Firebase sync is unavailable. Editing is disabled; any existing device copy is retained until sync is confirmed.';
+  } else if (firebaseSyncStatus === 'connecting' || firebaseSyncStatus === 'syncing') {
+    cloudStatus.textContent =
+      'Connecting to your Firebase workspace. Editing is locked until sync is confirmed; existing device data is retained during migration.';
+  } else if (firebaseSyncStatus === 'synced') {
+    cloudStatus.textContent =
+      'Firebase is synced, but this browser could not clear its temporary finance cache. Editing remains locked.';
+  } else {
+    cloudStatus.textContent =
+      'Sign in to Firebase to load and change expenses. Editing is locked; any existing device data is retained until Firebase confirms migration.';
+  }
+  root.querySelectorAll('#transaction-form input, #transaction-form select, #transaction-form button').forEach(
+    (element) => (element.disabled = !cloudReady),
+  );
+  root.querySelector('#edit-accounts').disabled = !cloudReady;
+  root.querySelector('#export-expenses').disabled = !cloudReady || firebaseSyncStatus !== 'synced';
+  root.querySelector('#import-expenses').disabled = !cloudReady;
+  root.querySelector('#expense-file').disabled = !cloudReady;
   root.querySelector('#expense-demo').hidden = !state.demo;
   const rows = state.transactions.filter((transaction) => transaction.date.startsWith(month));
   const income = rows
@@ -265,7 +317,7 @@ function editAccounts() {
   const state = getState();
   const content = modal(
     'Opening balances',
-    `<p class="muted tool-small">Set the balance before your first recorded transaction for each account. Negative balances are allowed. These values are local, not connected to a bank.</p><form id="accounts-form" class="form-grid" novalidate>${ACCOUNTS.map((name) => `<label class="field full">${name} opening balance (JPY)<input type="number" name="${name}" step="1" min="-1000000000000" max="1000000000000" required inputmode="decimal" value="${safeText(state.accounts?.find((account) => account.name === name)?.openingBalance || 0)}"></label>`).join('')}<p id="account-error" class="tool-form-error full" role="alert" hidden></p><div class="tool-dialog-actions full"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Save balances</button></div></form>`,
+    `<p class="muted tool-small">Set the balance before your first recorded transaction for each account. Negative balances are allowed. These balances are stored in Firebase and are not connected to a bank.</p><form id="accounts-form" class="form-grid" novalidate>${ACCOUNTS.map((name) => `<label class="field full">${name} opening balance (JPY)<input type="number" name="${name}" step="1" min="-1000000000000" max="1000000000000" required inputmode="decimal" value="${safeText(state.accounts?.find((account) => account.name === name)?.openingBalance || 0)}"></label>`).join('')}<p id="account-error" class="tool-form-error full" role="alert" hidden></p><div class="tool-dialog-actions full"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Save balances</button></div></form>`,
   );
   content.querySelector('[data-cancel]').onclick = closeModal;
   content.querySelector('form').onsubmit = (event) => {
@@ -302,6 +354,10 @@ function editAccounts() {
 }
 
 function exportExpenses() {
+  if (!isExpenseEditingReady() || firebaseSyncStatus !== 'synced') {
+    toast('Wait for Firebase to finish syncing before exporting expense data.');
+    return;
+  }
   try {
     const state = getState();
     const backup = {
@@ -487,6 +543,29 @@ function init() {
       String(event.detail || 'Browser storage is unavailable. Export a backup before closing.'),
     ),
   );
+  window.addEventListener('message', (event) => {
+    if (
+      event.origin !== location.origin ||
+      event.source !== window.parent ||
+      event.data?.type !== 'mydock:finance-state'
+    )
+      return;
+    firebaseSyncStatus = String(event.data.status || 'local');
+    setFinanceCloudReady(!!event.data.ready);
+    try {
+      hydrateFinanceState(event.data.transactions, event.data.accounts);
+    } catch {
+      firebaseSyncStatus = 'error';
+      render();
+      toast('Firebase expense data could not be validated.');
+    }
+  });
+  window.addEventListener('dock:finance-cloud-status', (event) => {
+    if (event.detail?.ready) firebaseSyncStatus = 'synced';
+    render();
+  });
+  window.addEventListener('online', render);
+  window.addEventListener('offline', render);
   window.addEventListener('blur', lockBalances);
   window.addEventListener('pagehide', lockBalances);
   document.addEventListener('visibilitychange', () => {

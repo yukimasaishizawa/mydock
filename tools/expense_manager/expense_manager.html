@@ -15,7 +15,7 @@
         <div>
           <p class="eyebrow">A little clarity for your money</p>
           <h1>Expenses</h1>
-          <p>Local preview · ready for your workflow</p>
+          <p>Expense records and balances are stored in Firebase.</p>
         </div>
         <div class="tool-actions">
           <button type="button" class="btn" id="export-expenses">
@@ -34,6 +34,7 @@
         </div>
       </header>
       <p id="tool-storage-error" class="tool-alert" role="alert" hidden></p>
+      <p id="expense-cloud-status" class="tool-alert" role="status" hidden></p>
       <div id="expense-demo" class="tool-demo" hidden>
         Demo workspace · sample transactions. Manage demo data in My Dock settings.
       </div>
@@ -189,7 +190,7 @@
               </button>
             </form>
             <p class="tool-small muted tool-entry-note">
-              Saved on this browser and reflected on your Dashboard. No cloud connection.
+              Stored in your Firebase workspace and reflected on your Dashboard after sync is confirmed.
             </p>
           </section>
           <section class="tool-note">
@@ -205,9 +206,9 @@
         </aside>
       </div>
       <footer class="tool-footer">
-        All amounts in JPY · Local browser storage · No automatic device sync
+        All amounts in JPY · Firebase-only expense storage · Sign in and sync to edit
       </footer>
     </main>
-    <noscript><p class="card">Enable JavaScript to manage local transactions.</p></noscript>
+    <noscript><p class="card">Enable JavaScript to manage Firebase expense data.</p></noscript>
   </body>
 </html>
