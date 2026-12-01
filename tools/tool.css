@@ -190,3 +190,159 @@
 
 .attendance-card{margin-bottom:16px}.attendance-card .card-head{align-items:flex-start}.attendance-card .eyebrow{margin-bottom:7px}.attendance-card h2{margin-bottom:6px}.attendance-actions{display:flex;gap:9px;flex-wrap:wrap}.attendance-metrics{display:flex;gap:50px;margin:16px 0 10px}.attendance-metrics>div{display:flex;flex-direction:column;gap:6px}.attendance-metrics strong{font:26px Georgia,serif;font-variant-numeric:tabular-nums}.attendance-track{height:10px;border-radius:99px;background:#ece9df;overflow:hidden}.attendance-track span{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#b9c9ae,#bf7155);transition:width .25s ease}.attendance-card #attendance-progress-label{margin:7px 0 0}.overtime-card{margin-bottom:22px}.overtime-card .card-head{margin-bottom:13px}.overtime-card .card-head p{margin:7px 0 0;max-width:620px}.overtime-card .card-head>strong{font:20px Georgia,serif;white-space:nowrap}.overtime-entries{display:grid;gap:8px}.overtime-entry{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}.overtime-entry strong{color:var(--ink);font-weight:500}.bulk-date-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}.bulk-date-chip{border:1px solid var(--line);background:var(--sage);border-radius:999px;padding:7px 10px;font-size:10px}.bulk-date-chip span:first-of-type{margin-left:5px;color:var(--accent)}
 @media(max-width:600px){.attendance-card .card-head{display:block}.attendance-actions{margin-top:14px}.attendance-actions .btn{flex:1}.attendance-metrics{gap:28px}.attendance-metrics strong{font-size:23px}.overtime-card .card-head{align-items:flex-start}.overtime-entry{grid-template-columns:1fr;gap:4px}.overtime-card .card-head>strong{font-size:17px}}
+
+
+/* Multi-date shift picker */
+.bulk-field-label {
+  color: #777367;
+  font-size: 12px;
+}
+.bulk-calendar-picker {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.bulk-calendar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.bulk-calendar-heading strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.bulk-calendar-weekdays,
+.bulk-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.bulk-calendar-weekdays {
+  margin-bottom: 4px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 9px;
+}
+.bulk-calendar-weekdays span {
+  padding: 4px 0;
+}
+.bulk-calendar-day,
+.bulk-calendar-empty {
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1;
+}
+.bulk-calendar-day {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+.bulk-calendar-day:hover {
+  background: #f0eee7;
+}
+.bulk-calendar-day.selected {
+  border-color: #bf7155;
+  background: var(--peach);
+  color: #9e5f49;
+  font-weight: 650;
+}
+.bulk-selection-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.bulk-date-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 78px;
+  overflow-y: auto;
+  margin-top: 6px;
+  padding: 1px;
+}
+.bulk-date-chip {
+  border: 1px solid var(--line);
+  background: var(--sage);
+  border-radius: 999px;
+  padding: 6px 9px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.bulk-date-chip span {
+  margin-left: 4px;
+  color: var(--accent);
+}
+
+/* Tool modals stay inside the iPhone viewport and scroll internally. */
+.tool-body .modal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: calc(100dvh - 24px);
+}
+.tool-body .modal-header {
+  flex: 0 0 auto;
+}
+.tool-body .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 760px) {
+  body input:not([type="checkbox"]):not([type="radio"]),
+  body select,
+  body textarea {
+    font-size: 16px !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .tool-entry .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tool-entry .field input,
+  .tool-entry .field select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .tool-body .modal-overlay {
+    align-items: flex-start;
+    overflow-y: auto;
+    padding: max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .tool-body .modal {
+    width: 100%;
+    max-height: calc(100dvh - 16px);
+    margin: auto 0;
+    border-radius: 16px;
+  }
+
+  .tool-body .modal-header {
+    padding: 15px 16px;
+  }
+
+  .tool-body .modal-body {
+    padding: 15px 13px;
+  }
+
+  .bulk-shift-form {
+    gap: 12px;
+  }
+}
