@@ -237,3 +237,30 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .auth-card {
   width: min(430px, 100%);
 }
+
+.modal-overlay {
+  overflow-x: hidden;
+}
+
+.modal {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.modal-body {
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.tool-modal-host {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background: transparent !important;
+}
+
+.tool-modal-host > .modal-overlay {
+  pointer-events: auto;
+}
