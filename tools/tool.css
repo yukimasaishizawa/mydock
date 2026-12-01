@@ -198,7 +198,9 @@
   font-size: 12px;
 }
 .bulk-calendar-picker {
-  margin-top: 8px;
+  width: 100%;
+  max-width: 420px;
+  margin: 8px auto 0;
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -322,14 +324,17 @@
   }
 
   .tool-body .modal-overlay {
-    align-items: flex-start;
+    align-items: center;
+    justify-content: center;
     overflow-y: auto;
     padding: max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom));
   }
 
   .tool-body .modal {
     width: 100%;
-    max-height: calc(100dvh - 16px);
+    max-height: calc(
+      100dvh - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom))
+    );
     margin: auto 0;
     border-radius: 16px;
   }
