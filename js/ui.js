@@ -53,19 +53,49 @@ export function escapeHTML(value) {
   );
 }
 let activeModal = null,
-  previousFocus = null;
+  previousFocus = null,
+  activeModalDocument = document,
+  activeModalHost = null,
+  modalBodyWasLocked = false;
+
+function documentForModal() {
+  try {
+    return window.parent !== window ? window.parent.document : document;
+  } catch {
+    return document;
+  }
+}
+
+function ensureToolModalStyles(targetDocument) {
+  if (targetDocument.getElementById('mydock-tool-modal-styles')) return;
+  const stylesheet = targetDocument.createElement('link');
+  stylesheet.id = 'mydock-tool-modal-styles';
+  stylesheet.rel = 'stylesheet';
+  stylesheet.href = new URL('./tools/tool.css', targetDocument.baseURI).href;
+  targetDocument.head.append(stylesheet);
+}
+
 export function closeModal() {
   if (activeModal) {
+    const focusTarget = previousFocus;
+    activeModalHost?.remove();
     activeModal.remove();
     activeModal = null;
-    previousFocus?.focus();
-    document.body.classList.remove('modal-open');
+    activeModalHost = null;
+    if (!modalBodyWasLocked) activeModalDocument.body.classList.remove('modal-open');
+    activeModalDocument = document;
+    modalBodyWasLocked = false;
+    previousFocus = null;
+    focusTarget?.focus();
   }
 }
 export function modal(title, html, options = { wide: false }) {
   closeModal();
   previousFocus = document.activeElement;
-  const overlay = document.createElement('div');
+  const targetDocument = documentForModal();
+  const isToolPortal = targetDocument !== document;
+  if (isToolPortal) ensureToolModalStyles(targetDocument);
+  const overlay = targetDocument.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `<section class="modal ${options.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-header"><h2 id="modal-title">${escapeHTML(title)}</h2><button class="icon-btn" data-modal-close aria-label="Close dialog">${icon('close')}</button></header><div class="modal-body">${html}</div></section>`;
   overlay.querySelector('[data-modal-close]').onclick = closeModal;
@@ -82,19 +112,31 @@ export function modal(title, html, options = { wide: false }) {
       ].filter((x) => x.getClientRects().length);
       const first = items[0],
         last = items.at(-1);
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && targetDocument.activeElement === first) {
         e.preventDefault();
         last?.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && targetDocument.activeElement === last) {
         e.preventDefault();
         first?.focus();
       }
     }
   });
-  document.body.append(overlay);
-  document.body.classList.add('modal-open');
+  if (isToolPortal) {
+    const host = targetDocument.createElement('div');
+    host.className = 'tool-body tool-modal-host';
+    host.append(overlay);
+    targetDocument.body.append(host);
+    activeModalHost = host;
+  } else {
+    targetDocument.body.append(overlay);
+  }
+  modalBodyWasLocked = targetDocument.body.classList.contains('modal-open');
+  targetDocument.body.classList.add('modal-open');
+  activeModalDocument = targetDocument;
   activeModal = overlay;
-  requestAnimationFrame(() => overlay.querySelector('input,textarea,button')?.focus());
+  (targetDocument.defaultView || window).requestAnimationFrame(() =>
+    overlay.querySelector('input,textarea,button')?.focus(),
+  );
   return overlay.querySelector('.modal-body');
 }
 export function toast(message) {
