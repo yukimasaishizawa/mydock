@@ -48,16 +48,8 @@ function fingerprint(state) {
   return JSON.stringify(canonicalize(cloudSafeState(state)));
 }
 
-function preserveDeviceLock(state, localState) {
-  state.profile.passwordHash = localState.profile.passwordHash || '';
-  state.profile.salt = localState.profile.salt || '';
-  return state;
-}
-
 function mergeInitial(localState, remoteState) {
-  if (localState.demo) {
-    return preserveDeviceLock(remoteState, localState);
-  }
+  if (localState.demo) return remoteState;
   const byId = (items) => new Map(items.map((item) => [item.id, item]));
   const mergeItems = (localItems, remoteItems) => {
     const result = byId(localItems);
@@ -75,7 +67,6 @@ function mergeInitial(localState, remoteState) {
     accounts: remoteState.accounts,
     demo: localState.demo && remoteState.demo,
   };
-  preserveDeviceLock(merged, localState);
   return validateState(merged);
 }
 
@@ -157,7 +148,6 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       let remoteState;
       try {
         remoteState = validateState(restoreNullDefaults(snapshot.val().state));
-        preserveDeviceLock(remoteState, current);
       } catch (error) {
         onStatus('error', new Error(`Cloud data could not be validated: ${error.message}`));
         return;

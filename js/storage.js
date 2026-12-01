@@ -50,7 +50,7 @@ function seed() {
   return {
     version: 1,
     demo: false,
-    profile: { name: 'Friend', email: '', passwordHash: '', salt: '' },
+    profile: { name: 'Friend', email: '' },
     tasks: [],
     focusId: null,
     pinnedIds: [],
@@ -80,6 +80,16 @@ export function getState() {
         !Array.isArray(data.shifts)
       )
         throw new Error('Invalid saved data');
+      if (data.profile && typeof data.profile === 'object') {
+        const hadLocalPasscode = 'passwordHash' in data.profile || 'salt' in data.profile;
+        delete data.profile.passwordHash;
+        delete data.profile.salt;
+        if (hadLocalPasscode) {
+          try {
+            localStorage.setItem(stateKey(), JSON.stringify(data));
+          } catch {}
+        }
+      }
       if (!Array.isArray(data.pinnedIds)) data.pinnedIds = data.focusId ? [data.focusId] : [];
       data.pinnedIds = data.pinnedIds.filter((id) =>
         data.tasks.some((task) => task.id === id && task.status !== 'Completed'),
@@ -190,6 +200,10 @@ export function validateState(s) {
     !s.profile
   )
     bad();
+  if (typeof s.profile === 'object') {
+    delete s.profile.passwordHash;
+    delete s.profile.salt;
+  }
   if (!Array.isArray(s.pinnedIds)) s.pinnedIds = s.focusId ? [s.focusId] : [];
   const str = (v) => typeof v === 'string';
   const num = (v) => Number.isFinite(v) && v >= 0;
