@@ -101,12 +101,81 @@ export async function loadWeather(force = false) {
     }
   }
 }
+const TIMER_START_ACTIONS = new Set([
+  'Timer started',
+  'Timer resumed',
+  'Started from work clock-in',
+]);
+const TIMER_STOP_ACTIONS = new Set([
+  'Timer paused',
+  'Task completed',
+  'Completed from work clock-out',
+]);
+
+function trackedTodayByTag(tasks, today, now, shifts) {
+  const dayStart = new Date(`${today}T00:00:00`).getTime();
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  const dayEndMs = dayEnd.getTime();
+  const totals = { Work: 0, Study: 0, Hobby: 0 };
+  const shiftsById = new Map(shifts.map((shift) => [shift.id, shift]));
+  const shiftsByTaskId = new Map(
+    shifts.filter((shift) => shift.taskId).map((shift) => [shift.taskId, shift]),
+  );
+
+  for (const task of tasks) {
+    // elapsedMs is lifetime-cumulative; daily totals must come from timestamped sessions.
+    const events = (Array.isArray(task.history) ? task.history : [])
+      .filter((event) => event && Number.isFinite(event.at) && event.at > 0)
+      .sort((a, b) => a.at - b.at);
+    const intervals = [];
+    let sessionStart = null;
+
+    for (const event of events) {
+      if (TIMER_START_ACTIONS.has(event.action)) {
+        if (sessionStart !== null && event.at > sessionStart) {
+          intervals.push([sessionStart, event.at]);
+        }
+        sessionStart = event.at;
+      } else if (TIMER_STOP_ACTIONS.has(event.action) && sessionStart !== null) {
+        if (event.at > sessionStart) intervals.push([sessionStart, event.at]);
+        sessionStart = null;
+      }
+    }
+
+    if (task.status === 'In progress' && Number.isFinite(task.startedAt) && task.startedAt > 0) {
+      if (sessionStart !== null && task.startedAt > sessionStart) {
+        intervals.push([sessionStart, task.startedAt]);
+      }
+      intervals.push([task.startedAt, now]);
+    }
+
+    const tag = Object.prototype.hasOwnProperty.call(totals, task.tag) ? task.tag : 'Work';
+    let taskTodayMs = 0;
+    for (const [start, end] of intervals) {
+      taskTodayMs += Math.max(0, Math.min(end, dayEndMs) - Math.max(start, dayStart));
+    }
+    const shift =
+      (task.workShiftId && shiftsById.get(task.workShiftId)) || shiftsByTaskId.get(task.id);
+    // Breaks are stored as a total, not individual intervals, so assign them to clock-out day.
+    if (
+      shift?.clockOutAt >= dayStart &&
+      shift.clockOutAt < dayEndMs &&
+      Number.isFinite(shift.actualBreakMinutes)
+    ) {
+      taskTodayMs = Math.max(0, taskTodayMs - shift.actualBreakMinutes * 60000);
+    }
+    totals[tag] += taskTodayMs;
+  }
+
+  return totals;
+}
+
 export function renderDashboard(container) {
   const s = getState();
   const now = new Date();
   const today = dateKey();
   const active = s.tasks.filter((t) => t.status !== 'Completed');
-  const completed = s.tasks.filter((t) => t.status === 'Completed');
   const workShiftTaskIds = new Set(s.shifts.map((shift) => shift.taskId).filter(Boolean));
   const progressTasks = s.tasks.filter(
     (task) => !task.workShiftId && !workShiftTaskIds.has(task.id),
@@ -133,13 +202,12 @@ export function renderDashboard(container) {
   const percent = progressTotal
     ? Math.round((completedToday.length / progressTotal) * 100)
     : 0;
-  const total = s.tasks.reduce((sum, t) => sum + elapsed(t), 0);
+  const timeByTag = Object.entries(
+    trackedTodayByTag(s.tasks, today, now.getTime(), s.shifts),
+  ).map(([tag, ms]) => ({ tag, ms }));
+  const total = timeByTag.reduce((sum, item) => sum + item.ms, 0);
   const hours = Math.floor(total / 3600000),
     mins = Math.floor(total / 60000) % 60;
-  const timeByTag = ['Work', 'Study', 'Hobby'].map((tag) => ({
-    tag,
-    ms: s.tasks.filter((t) => t.tag === tag).reduce((sum, t) => sum + elapsed(t), 0),
-  }));
   const month = today.slice(0, 7);
   const shifts = s.shifts.filter((t) => t.date.startsWith(month));
   const planned = shifts.reduce((sum, t) => sum + shiftHours(t), 0);
@@ -171,13 +239,13 @@ export function renderDashboard(container) {
       <section class="focus-card"><div class="focus-top"><div><div class="eyebrow">${icon('clock', 13)} ${running.length ? 'IN PROGRESS NOW' : 'NEXT BY DEADLINE'}</div>${focusTasks.length ? focusTasks.map((task) => `<article class="dashboard-focus-task"><div class="row gap"><span class="tag ${escapeHTML(task.tag.toLowerCase())}">${escapeHTML(task.tag)}</span><span class="small-text muted">${escapeHTML(dueLabel(task.due))}</span></div><h2>${escapeHTML(task.title)}</h2><div class="focus-status">${escapeHTML(task.status)} · task time</div><div class="focus-bottom"><div class="focus-timer" data-elapsed="${escapeHTML(task.id)}">${formatDuration(elapsed(task))}</div><div class="row"><button class="icon-btn" data-running-details="${escapeHTML(task.id)}" aria-label="Open task details">${icon('external', 17)}</button><button class="btn primary" data-running-timer="${escapeHTML(task.id)}">${icon(task.status === 'In progress' ? 'pause' : 'play', 14)} ${task.status === 'In progress' ? 'Pause' : 'Start'}</button></div></div></article>`).join('') : '<h2>One thing at a time.</h2><p class="muted small-text">Add a task to give your day a little direction.</p>'}</div><div class="focus-orbit ${running.length ? 'running' : ''}">${icon('leaf', 32)}</div></div></section>
       <section class="card progress-card"><div class="card-head"><h2>A little progress</h2>${icon('leaf', 17)}</div><div class="progress-body"><div class="progress-ring" style="--pct:${percent}%"><span>${percent}<small style="font-size:14px">%</small></span></div><div class="progress-key"><div><b>${completedToday.length}</b> completed today</div><div><b>${progressActive.length}</b> in your queue</div><div><b>${progressActive.filter((t) => t.status === 'In progress').length}</b> in progress</div></div></div><div class="progress-footer"><span class="dot sage"></span>${completedToday.length ? 'Small steps are still steps. Keep going.' : 'Your next small win starts here.'}</div></section>
       <section class="card today-card"><div class="card-head"><h2>On your list today <span class="badge" style="margin-left:7px">${dueToday.length}</span></h2><button class="text-link" data-goto="tasks">All tasks ${icon('arrow', 13)}</button></div>${dueToday.length ? dueToday.slice(0, 4).map(compactTask).join('') : '<div class="empty-state" style="padding:20px"><p>Nothing due today. There’s room to breathe.</p><button class="btn small" data-goto="tasks">Pick your next task</button></div>'}${upcoming.length ? `<div class="row between" style="padding:15px 0;color:var(--muted);font-size:10px"><span>Up next · ${escapeHTML(upcoming[0].title)}</span><span>${dueLabel(upcoming[0].due)}</span></div>` : ''}</section>
-      <section class="card time-card"><div class="card-head"><h2>Where your time goes</h2>${icon('clock', 17)}</div><div class="time-total">${hours}<small>h</small> ${String(mins).padStart(2, '0')}<small>m</small><span class="muted" style="font:10px -apple-system,sans-serif;margin-left:10px">total tracked</span></div><div class="time-bar">${total ? timeByTag.map((t) => `<span class="${t.tag.toLowerCase()}" style="width:${(t.ms / total) * 100}%" title="${t.tag}: ${formatDuration(t.ms)}"></span>`).join('') : '<span style="width:100%;background:var(--line)"></span>'}</div><div class="time-legend">${timeByTag.map((t) => `<div class="row"><span><i class="dot ${t.tag === 'Work' ? 'peach' : t.tag === 'Study' ? 'lavender' : 'sage'}"></i>${t.tag}</span><b>${(t.ms / 3600000).toFixed(1)} h</b></div>`).join('')}</div></section>
+      <section class="card time-card"><div class="card-head"><h2>Where your time goes</h2><span class="muted" style="font-size:10px">Today</span></div><div class="time-total">${hours}<small>h</small> ${String(mins).padStart(2, '0')}<small>m</small><span class="muted" style="font:10px -apple-system,sans-serif;margin-left:10px">tracked today</span></div><div class="time-bar">${total ? timeByTag.map((t) => `<span class="${t.tag.toLowerCase()}" style="width:${(t.ms / total) * 100}%" title="${t.tag}: ${formatDuration(t.ms)}"></span>`).join('') : '<span style="width:100%;background:var(--line)"></span>'}</div><div class="time-legend">${timeByTag.map((t) => `<div class="row"><span><i class="dot ${t.tag === 'Work' ? 'peach' : t.tag === 'Study' ? 'lavender' : 'sage'}"></i>${t.tag}</span><b>${(t.ms / 3600000).toFixed(1)} h</b></div>`).join('')}</div></section>
     </div>
-    <div class="overview-strip"><span><strong>${s.tasks.length}</strong> total tasks</span><span><strong>${upcoming.length}</strong> coming up</span><span><strong>${completed.length}</strong> small wins</span><button class="text-link" data-show-completed>View completed ${icon('arrow', 12)}</button></div>
+    <div class="overview-strip"><span><strong>${completedToday.length}</strong> completed today</span><span><strong>${dueToday.length}</strong> due today</span><span><strong>${running.length}</strong> in progress now</span><button class="text-link" data-show-completed>View completed ${icon('arrow', 12)}</button></div>
     ${
-      completed.length
-        ? `<section class="card recent-wins"><div class="card-head"><h3>${icon('check', 15)} Recent small wins</h3><button class="text-link" data-show-completed>All completed ${icon('arrow', 12)}</button></div><div class="wins-grid">${[
-            ...completed,
+      completedToday.length
+        ? `<section class="card recent-wins"><div class="card-head"><h3>${icon('check', 15)} Today’s small wins</h3><button class="text-link" data-show-completed>All completed ${icon('arrow', 12)}</button></div><div class="wins-grid">${[
+            ...completedToday,
           ]
             .sort((a, b) => b.completedAt - a.completedAt)
             .slice(0, 2)
