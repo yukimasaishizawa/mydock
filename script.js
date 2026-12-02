@@ -10,6 +10,7 @@ import {
   signOut,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import {
+  get,
   getDatabase,
   onValue,
   ref,
@@ -52,6 +53,49 @@ export function sendResetEmail(email) {
 
 export function signOutUser() {
   return signOut(auth);
+}
+
+function privateFilePathsRef(userId) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
+    throw new Error('The Firebase user ID is invalid.');
+  }
+  return ref(database, `users/${userId}/privateFiles/allowedPaths`);
+}
+
+function validPrivateFilePath(path) {
+  return (
+    typeof path === 'string' &&
+    path.length <= 1024 &&
+    path.startsWith('data/') &&
+    !/[\\\u0000-\u001f\u007f]/.test(path) &&
+    path
+      .split('/')
+      .every((part) => part && part !== '.' && part !== '..' && part.length <= 255) &&
+    /\.(json|md|markdown|csv|txt|yaml|yml|toml)$/i.test(path)
+  );
+}
+
+export async function getPrivateFilePaths(userId) {
+  const snapshot = await get(privateFilePathsRef(userId));
+  const value = snapshot.val();
+  const paths = Array.isArray(value)
+    ? value
+    : value && typeof value === 'object'
+      ? Object.values(value)
+      : [];
+  return [...new Set(paths.filter(validPrivateFilePath))].sort();
+}
+
+export async function savePrivateFilePaths(userId, paths) {
+  if (!Array.isArray(paths) || paths.length > 100) {
+    throw new Error('Save up to 100 private file paths.');
+  }
+  if (paths.some((path) => !validPrivateFilePath(path))) {
+    throw new Error('A file path is invalid or uses an unsupported format.');
+  }
+  const nextPaths = [...new Set(paths)];
+  await set(privateFilePathsRef(userId), nextPaths.length ? nextPaths : null);
+  return nextPaths.sort();
 }
 
 export function userWorkspaceRef(userId) {
