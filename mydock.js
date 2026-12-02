@@ -62,7 +62,8 @@ function render() {
     view.classList.toggle('tool-host', ['expenses', 'work'].includes(currentTab));
     if (currentTab === 'dashboard') renderDashboard(view);
     if (currentTab === 'tasks') renderTasks(view);
-    if (currentTab === 'files') renderFiles(view).catch((err) => toast(err.message));
+    if (currentTab === 'files')
+      renderFiles(view, { user: firebaseUser }).catch((err) => toast(err.message));
     if (['expenses', 'work'].includes(currentTab)) {
       const src =
         currentTab === 'expenses'
