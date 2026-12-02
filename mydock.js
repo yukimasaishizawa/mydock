@@ -24,6 +24,7 @@ const view = document.getElementById('view');
 watchToolFrameHeight(view);
 const knownTabs = ['dashboard', 'tasks', 'expenses', 'work', 'files'];
 let currentTab = knownTabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dashboard';
+let lastTickDate = dateKey();
 let installPrompt = null;
 let rendering = false;
 let workspaceTransition = false;
@@ -166,6 +167,11 @@ window.addEventListener('offline', () => {
 });
 connection();
 function tick() {
+  const currentDate = dateKey();
+  if (currentDate !== lastTickDate) {
+    lastTickDate = currentDate;
+    if (currentTab === 'dashboard' && appStarted && !accessLocked) render();
+  }
   const s = getState();
   document.querySelectorAll('[data-elapsed]').forEach((el) => {
     const t = s.tasks.find((t) => t.id === el.dataset.elapsed);
