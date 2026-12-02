@@ -65,13 +65,14 @@ function privateFilePathsRef(userId) {
 function validPrivateFilePath(path) {
   return (
     typeof path === 'string' &&
+    path.length > 0 &&
     path.length <= 1024 &&
-    path.startsWith('data/') &&
+    !path.startsWith('/') &&
     !/[\\\u0000-\u001f\u007f]/.test(path) &&
     path
       .split('/')
       .every((part) => part && part !== '.' && part !== '..' && part.length <= 255) &&
-    /\.(json|md|markdown|csv|txt|yaml|yml|toml)$/i.test(path)
+    /\.(json|md|markdown|csv|txt|yaml|yml|toml|html|htm|pdf|png|jpe?g|gif|webp|avif|bmp|ico|svg|js|mjs|css|xml|log|ini|sql|py|sh|ts|tsx|jsx)$/i.test(path)
   );
 }
 
