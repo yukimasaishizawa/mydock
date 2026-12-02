@@ -1,14 +1,23 @@
 {
-  "name": "mydock",
-  "main": "src/worker.js",
-  "compatibility_date": "2026-12-01",
-  "vars": {
-    "FIREBASE_API_KEY": "AIzaSyBuwOyr8uRYmLeYVMq21ISCL1N-qYD5sqk",
-    "FIREBASE_DATABASE_URL": "https://mydock-7b802-default-rtdb.firebaseio.com"
-  },
-  "assets": {
-    "directory": "./",
-    "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
-  }
+	"name": "mydock",
+	"main": "src/worker.js",
+	"compatibility_date": "2026-12-02",
+	"vars": {
+		"FIREBASE_API_KEY": "AIzaSyBuwOyr8uRYmLeYVMq21ISCL1N-qYD5sqk",
+		"FIREBASE_DATABASE_URL": "https://mydock-7b802-default-rtdb.firebaseio.com"
+	},
+	"assets": {
+		"directory": "./",
+		"binding": "ASSETS",
+			"run_worker_first": [
+				"/api/*"
+			]
+		},
+		"preview_urls": false,
+		"observability": {
+			"enabled": true,
+			"logs": {
+			"enabled": true
+		}
+	}
 }
