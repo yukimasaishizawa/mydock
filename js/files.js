@@ -385,7 +385,15 @@ async function loadPrivateData(filePath, idToken) {
     headers: { Accept: '*/*', Authorization: `Bearer ${idToken}` },
     cache: 'no-store',
   });
-  if (!response.ok) throw new Error((await response.text()) || `Fetch failed (${response.status}).`);
+  if (!response.ok) {
+    const body = await response.text();
+    const contentType = response.headers.get('content-type') || '';
+    if (/text\/html/i.test(contentType) || /There isn't a GitHub Pages site here/i.test(body))
+      throw new Error(
+        'This API request reached a web page instead of the Cloudflare Worker. GitHub Pages cannot run /api/db; deploy and open the Cloudflare Worker + Static Assets site to browse this repository.',
+      );
+    throw new Error(body || `Fetch failed (${response.status}).`);
+  }
   return response.blob();
 }
 
@@ -549,7 +557,16 @@ export async function renderFiles(container, { user } = {}) {
         cache: 'no-store',
       });
       const body = await response.text();
-      if (!response.ok) throw new Error(body || `Repository request failed (${response.status}).`);
+      if (!response.ok || /text\/html/i.test(response.headers.get('content-type') || '')) {
+        if (
+          /text\/html/i.test(response.headers.get('content-type') || '') ||
+          /There isn't a GitHub Pages site here/i.test(body)
+        )
+          throw new Error(
+            'This API request reached a web page instead of the Cloudflare Worker. GitHub Pages cannot run /api/db; deploy and open the Cloudflare Worker + Static Assets site to browse this repository.',
+          );
+        throw new Error(body || `Repository request failed (${response.status}).`);
+      }
       const result = JSON.parse(body);
       if (requestId !== repoRequest || !repoPanel.isConnected) return;
       repoEntries = Array.isArray(result.entries) ? result.entries : [];
