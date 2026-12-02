@@ -358,9 +358,224 @@ function setBusy(value) {
   if (status) status.textContent = value ? 'Saving files locally…' : '';
 }
 
-/** Render the local Finder. Does not own the application navigation or header. */
-export async function renderFiles(container) {
-  container.innerHTML = `<section class="page-head"><p class="eyebrow">COMING LATER</p><h1>Files</h1><p class="muted">This tab is reserved for a future release.</p></section><section class="card empty-state">${icon('file', 38)}<h3>File management is not implemented yet</h3><p class="muted">The Files tab is a placeholder for now, as requested.</p></section>`;
+const PRIVATE_DATA_PREFIX = 'data/';
+const PRIVATE_TEXT_EXTENSIONS = /\.(json|md|markdown|csv|txt|yaml|yml|toml)$/i;
+
+function validatePrivatePath(value) {
+  const path = String(value || '').trim();
+  if (
+    !path ||
+    path.length > 1024 ||
+    path.startsWith('/') ||
+    /[\\\u0000-\u001f\u007f]/.test(path) ||
+    !path.startsWith(PRIVATE_DATA_PREFIX)
+  )
+    throw new Error('Enter a relative file path inside the allowed data/ folder.');
+  const parts = path.split('/');
+  if (parts.some((part) => !part || part === '.' || part === '..' || part.length > 255))
+    throw new Error('The path contains an empty or unsafe folder name.');
+  if (!PRIVATE_TEXT_EXTENSIONS.test(path))
+    throw new Error('Only JSON, Markdown, CSV, text, YAML, and TOML files are supported.');
+  return path;
+}
+
+async function loadPrivateData(filePath, idToken) {
+  const response = await fetch(`/api/db?path=${encodeURIComponent(filePath)}`, {
+    headers: { Accept: 'text/plain', Authorization: `Bearer ${idToken}` },
+    cache: 'no-store',
+  });
+  const body = await response.text();
+  if (!response.ok) throw new Error(body || `Fetch failed (${response.status}).`);
+  return body;
+}
+
+function displayPrivateData(filePath, body) {
+  if (filePath.toLowerCase().endsWith('.json')) {
+    try {
+      return JSON.stringify(JSON.parse(body), null, 2);
+    } catch {
+      // Keep malformed JSON visible as raw text so it can still be inspected.
+    }
+  }
+  return body;
+}
+
+/** Render the private-repository reader. Content is displayed as inert text. */
+export async function renderFiles(container, { user } = {}) {
+  container.innerHTML = `
+    <section class="page-head">
+      <p class="eyebrow">PRIVATE REPOSITORY</p>
+      <h1>Files</h1>
+      <p class="muted">Read selected files after Firebase verifies your account.</p>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Load a repository file</h2>${icon('file', 18)}</div>
+      <form data-private-file-form class="form-grid">
+        <label class="field full">Repository path
+          <input data-private-file-path type="text" value="data/sample.json" maxlength="1024" autocomplete="off" spellcheck="false" required aria-describedby="private-file-help">
+        </label>
+        <p class="muted small-text full" id="private-file-help">Save the exact path to your Firebase allowlist before loading. Paths must be under data/. Supported formats: JSON, Markdown, CSV, TXT, YAML, and TOML. Maximum file size: 2 MB.</p>
+        <div class="full row gap">
+          <button class="btn" type="button" data-private-file-save disabled>${icon('plus', 15)} Save path to Firebase</button>
+          <button class="btn primary" type="submit" data-private-file-submit disabled>${icon('download', 16)} Load file</button>
+        </div>
+      </form>
+      <p class="small-text" style="margin:14px 0 0">The Worker verifies your Firebase ID token and permits only the configured owner account. The token is sent in the Authorization header and is not stored by My Dock.</p>
+      <p class="small-text" data-private-file-status role="status" aria-live="polite"></p>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Firebase file allowlist</h2>${icon('lock', 17)}</div>
+      <p class="muted small-text">These exact paths are stored at users/{uid}/privateFiles/allowedPaths in Realtime Database. Your published database rules must permit the signed-in user to read and write only their own privateFiles branch.</p>
+      <div data-private-file-paths role="list" aria-label="Allowed repository file paths">Loading Firebase paths…</div>
+    </section>
+    <section class="card" data-private-file-result hidden>
+      <div class="card-head"><h2 data-private-file-title></h2><span class="badge" data-private-file-format></span></div>
+      <pre class="code-view" data-private-file-content></pre>
+    </section>`;
+
+  const form = container.querySelector('[data-private-file-form]');
+  const pathInput = container.querySelector('[data-private-file-path]');
+  const submit = container.querySelector('[data-private-file-submit]');
+  const savePath = container.querySelector('[data-private-file-save]');
+  const status = container.querySelector('[data-private-file-status]');
+  const result = container.querySelector('[data-private-file-result]');
+  const output = container.querySelector('[data-private-file-content]');
+  const pathList = container.querySelector('[data-private-file-paths]');
+  let firebaseApi = null;
+  let allowedPaths = [];
+  let pathsReady = false;
+
+  const drawAllowedPaths = () => {
+    if (!user) {
+      pathList.textContent = 'Sign in to Firebase to manage allowed paths.';
+    } else if (!pathsReady) {
+      pathList.textContent = 'Loading Firebase paths…';
+    } else if (!allowedPaths.length) {
+      pathList.textContent = 'No paths saved yet. Enter a path above and save it to Firebase.';
+    } else {
+      pathList.innerHTML = allowedPaths
+        .map(
+          (path) =>
+            `<div class="row between gap" role="listitem" style="padding:9px 0;border-bottom:1px solid var(--line)"><code>${escapeHTML(path)}</code><button class="btn ghost small" type="button" data-private-file-remove="${escapeHTML(path)}">Remove</button></div>`,
+        )
+        .join('');
+    }
+  };
+
+  drawAllowedPaths();
+  if (user) {
+    status.textContent = 'Loading your Firebase file allowlist…';
+    try {
+      firebaseApi = await import('../script.js');
+      allowedPaths = await firebaseApi.getPrivateFilePaths(user.uid);
+      if (!form.isConnected) return;
+      pathsReady = true;
+      savePath.disabled = false;
+      submit.disabled = false;
+      drawAllowedPaths();
+      status.textContent = 'Firebase sign-in is active.';
+    } catch (error) {
+      if (form.isConnected) {
+        pathList.textContent = 'The Firebase allowlist could not be read.';
+        status.textContent = `Check Firebase sign-in and publish the updated database.rules.json. ${error.message || ''}`;
+      }
+    }
+  } else {
+    status.textContent = 'Sign in to Firebase from Workspace settings to manage or load private files.';
+  }
+
+  savePath.addEventListener('click', async () => {
+    status.textContent = '';
+    let filePath;
+    try {
+      filePath = validatePrivatePath(pathInput.value);
+      if (!user || !firebaseApi || !pathsReady) throw new Error('Firebase sign-in is required.');
+      if (allowedPaths.includes(filePath)) throw new Error('This path is already on your Firebase allowlist.');
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
+
+    savePath.disabled = true;
+    submit.disabled = true;
+    status.textContent = 'Saving the path to Firebase…';
+    try {
+      allowedPaths = await firebaseApi.savePrivateFilePaths(user.uid, [...allowedPaths, filePath]);
+      if (!form.isConnected) return;
+      drawAllowedPaths();
+      status.textContent = 'Path saved. You can now load this file.';
+    } catch (error) {
+      if (form.isConnected) status.textContent = `Could not save the path. ${error.message || ''}`;
+    } finally {
+      if (form.isConnected && pathsReady) {
+        savePath.disabled = false;
+        submit.disabled = false;
+      }
+    }
+  });
+
+  pathList.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-private-file-remove]');
+    if (!button || !user || !firebaseApi || !pathsReady) return;
+    const filePath = button.dataset.privateFileRemove;
+    button.disabled = true;
+    status.textContent = 'Removing the path from Firebase…';
+    try {
+      allowedPaths = await firebaseApi.savePrivateFilePaths(
+        user.uid,
+        allowedPaths.filter((path) => path !== filePath),
+      );
+      if (!form.isConnected) return;
+      drawAllowedPaths();
+      status.textContent = 'Path removed from Firebase.';
+      if (container.querySelector('[data-private-file-title]')?.textContent === filePath)
+        result.hidden = true;
+    } catch (error) {
+      if (form.isConnected) status.textContent = `Could not remove the path. ${error.message || ''}`;
+    }
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    result.hidden = true;
+    status.textContent = '';
+    let filePath;
+    try {
+      filePath = validatePrivatePath(pathInput.value);
+    } catch (error) {
+      status.textContent = error.message;
+      pathInput.focus();
+      return;
+    }
+    if (!user || !pathsReady) {
+      status.textContent = 'Sign in to Firebase and load your allowlist before requesting a file.';
+      return;
+    }
+    if (!allowedPaths.includes(filePath)) {
+      status.textContent = 'Save this exact path to your Firebase allowlist before loading it.';
+      return;
+    }
+
+    submit.disabled = true;
+    status.textContent = 'Loading from the private repository…';
+    try {
+      const idToken = await user.getIdToken();
+      const body = await loadPrivateData(filePath, idToken);
+      if (!form.isConnected) return;
+      output.textContent = displayPrivateData(filePath, body);
+      container.querySelector('[data-private-file-title]').textContent = filePath;
+      container.querySelector('[data-private-file-format]').textContent =
+        filePath.split('.').pop().toUpperCase();
+      result.hidden = false;
+      status.textContent = 'File loaded successfully.';
+    } catch (error) {
+      if (form.isConnected) {
+        status.textContent = `Could not load this file. ${error.message || 'Check the path and Worker configuration.'}`;
+      }
+    } finally {
+      if (form.isConnected && pathsReady) submit.disabled = false;
+    }
+  });
 }
 
 const listeners = new WeakMap();
