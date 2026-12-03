@@ -128,18 +128,10 @@ function showError(element, message) {
 }
 
 function isExpenseEditingReady() {
-  return navigator.onLine && isFinanceCloudReady();
+  return true;
 }
 
 function save(mutator, message, errorElement) {
-  if (!isExpenseEditingReady()) {
-    const text = navigator.onLine
-      ? 'Connect to Firebase and wait for sync before changing expense data.'
-      : 'Reconnect to the internet and wait for Firebase sync before changing expense data.';
-    if (errorElement) showError(errorElement, text);
-    else toast(text);
-    return false;
-  }
   try {
     update(mutator);
     if (errorElement) showError(errorElement, '');
@@ -226,31 +218,28 @@ function renderTransactions(state = getState()) {
     .reduce((sum, row) => sum + row.amount, 0);
   root.querySelector('#expense-filter-total').innerHTML =
     `<span>${active ? 'Filtered' : 'Listed'} income <strong>${safeText(money(income))}</strong></span><span>Expenses <strong>${safeText(money(expense))}</strong></span><span>Net <strong>${safeText(money(income - expense))}</strong></span>`;
-  target.querySelectorAll('[data-delete-transaction]').forEach(
-    (button) => (button.disabled = !isExpenseEditingReady()),
-  );
 }
 
 function render(state = getState()) {
   if (!root) return;
   const cloudReady = isExpenseEditingReady();
   const cloudStatus = root.querySelector('#expense-cloud-status');
-  cloudStatus.hidden = cloudReady;
+  cloudStatus.hidden = isFinanceCloudReady() && firebaseSyncStatus === 'synced';
   if (!navigator.onLine) {
     cloudStatus.textContent =
-      'You are offline. Expense editing is locked until the internet and Firebase sync are restored.';
+      'Offline — expense changes are saved on this device and will sync when Firebase is available.';
   } else if (firebaseSyncStatus === 'error') {
     cloudStatus.textContent =
-      'Firebase sync is unavailable. Editing is disabled; any existing device copy is retained until sync is confirmed.';
+      'Firebase sync is unavailable. You can keep editing; pending changes stay on this device until sync is confirmed.';
   } else if (firebaseSyncStatus === 'connecting' || firebaseSyncStatus === 'syncing') {
     cloudStatus.textContent =
-      'Connecting to your Firebase workspace. Editing is locked until sync is confirmed; existing device data is retained during migration.';
+      'Connecting to Firebase. Your edits are saved locally while the workspace syncs.';
   } else if (firebaseSyncStatus === 'synced') {
     cloudStatus.textContent =
-      'Firebase is synced, but this browser could not clear its temporary finance cache. Editing remains locked.';
+      'Your Firebase workspace is synced. New edits are saved locally first and then synced.';
   } else {
     cloudStatus.textContent =
-      'Sign in to Firebase to load and change expenses. Editing is locked; any existing device data is retained until Firebase confirms migration.';
+      'Local workspace — expense changes stay on this device until you sign in to Firebase and sync.';
   }
   root.querySelectorAll('#transaction-form input, #transaction-form select, #transaction-form button').forEach(
     (element) => (element.disabled = !cloudReady),
