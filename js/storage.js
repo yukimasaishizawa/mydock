@@ -1,3 +1,11 @@
+import {
+  applyPendingChanges,
+  createPendingChanges,
+  movePendingChanges,
+  readPendingChanges,
+  savePendingChanges,
+} from './offline-queue.js';
+
 const KEY = 'mydock:state:v1';
 const ACTIVE_USER_KEY = 'mydock:active-user';
 const stateKey = () => {
@@ -5,17 +13,8 @@ const stateKey = () => {
   return userId ? `${KEY}:user:${userId}` : KEY;
 };
 const FINANCE_READY_KEY = 'mydock:finance-cloud-ready:v1';
-const FINANCE_ONLY_PREFIX = 'mydock:finance-cloud-only:v1:';
-let financeCloudOnly = false;
+const LAST_FIREBASE_USER_KEY = 'mydock:last-firebase-user:v1';
 let financeCloudReady = false;
-const financeOnlyKey = () => `${FINANCE_ONLY_PREFIX}${stateKey()}`;
-function isFinanceCloudOnly() {
-  try {
-    return financeCloudOnly || localStorage.getItem(financeOnlyKey()) === '1';
-  } catch {
-    return financeCloudOnly;
-  }
-}
 export function isFinanceCloudReady() {
   if (financeCloudReady) return true;
   try {
@@ -25,44 +24,40 @@ export function isFinanceCloudReady() {
     return false;
   }
 }
-function withoutLocalFinance(state) {
-  const copy = structuredClone(state);
-  copy.transactions = [];
-  copy.accounts = (copy.accounts || []).map((account) => ({
-    name: account.name,
-    openingBalance: 0,
-  }));
-  return copy;
-}
-function scrubCurrentWorkspaceFinance() {
-  const raw = localStorage.getItem(stateKey());
-  if (!raw) return;
-  localStorage.setItem(stateKey(), JSON.stringify(withoutLocalFinance(JSON.parse(raw))));
-}
 export function setFinanceCloudReady(ready) {
-  financeCloudReady = false;
   try {
     const userId = sessionStorage.getItem(ACTIVE_USER_KEY);
-    if (ready) {
-      localStorage.setItem(`${FINANCE_ONLY_PREFIX}${stateKey()}`, '1');
-      financeCloudOnly = true;
-      scrubCurrentWorkspaceFinance();
-      if (userId) localStorage.setItem(FINANCE_READY_KEY, userId);
-      financeCloudReady = true;
-    } else {
-      localStorage.removeItem(FINANCE_READY_KEY);
-    }
+    financeCloudReady = !!ready && !!userId;
+    if (financeCloudReady) localStorage.setItem(FINANCE_READY_KEY, userId);
+    else localStorage.removeItem(FINANCE_READY_KEY);
   } catch {
-    financeCloudOnly = financeCloudOnly || !!ready;
     financeCloudReady = false;
     try {
       localStorage.removeItem(FINANCE_READY_KEY);
     } catch {}
-    if (ready) announceError('Firebase-only expense storage could not clear the browser cache.');
   }
   window.dispatchEvent(
-    new CustomEvent('dock:finance-cloud-status', { detail: { ready: !!ready } }),
+    new CustomEvent('dock:finance-cloud-status', { detail: { ready: financeCloudReady } }),
   );
+}
+
+export function rememberedFirebaseUserId() {
+  try {
+    const userId = localStorage.getItem(LAST_FIREBASE_USER_KEY);
+    return /^[A-Za-z0-9_-]{1,128}$/.test(userId || '') ? userId : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberFirebaseUserId(userId) {
+  try {
+    if (/^[A-Za-z0-9_-]{1,128}$/.test(userId || ''))
+      localStorage.setItem(LAST_FIREBASE_USER_KEY, userId);
+    else localStorage.removeItem(LAST_FIREBASE_USER_KEY);
+  } catch {
+    announceError('The last Firebase workspace could not be remembered for offline access.');
+  }
 }
 
 export function workspaceStorageKey() {
@@ -78,13 +73,19 @@ export function selectWorkspace(userId = null) {
     localStorage.setItem(nextKey, anonymousData || JSON.stringify(seed()));
     if (anonymousData && !previousUserId) localStorage.setItem(KEY, JSON.stringify(seed()));
   }
+  if (userId && !previousUserId && previousKey !== nextKey) {
+    try {
+      movePendingChanges(previousKey, nextKey);
+    } catch {
+      announceError('Offline changes remain on this device but could not yet be attached to this Firebase account. Try signing in again online.');
+    }
+  }
   if (userId) sessionStorage.setItem(ACTIVE_USER_KEY, userId);
   else sessionStorage.removeItem(ACTIVE_USER_KEY);
   try {
     localStorage.removeItem(FINANCE_READY_KEY);
-    financeCloudOnly = localStorage.getItem(financeOnlyKey()) === '1';
   } catch {
-    financeCloudOnly = false;
+    /* The current workspace can still be used if the readiness flag is unavailable. */
   }
   financeCloudReady = false;
   memory = undefined;
@@ -160,9 +161,11 @@ export function pruneExpiredTransactions(state, now = new Date()) {
 }
 export function getState() {
   try {
+    const key = stateKey();
     const raw = localStorage.getItem(stateKey());
+    let data;
     if (raw) {
-      const data = JSON.parse(raw);
+      data = JSON.parse(raw);
       if (
         data.version !== 1 ||
         !Array.isArray(data.tasks) ||
@@ -180,54 +183,58 @@ export function getState() {
           } catch {}
         }
       }
-      if (!Array.isArray(data.pinnedIds)) data.pinnedIds = data.focusId ? [data.focusId] : [];
-      data.pinnedIds = data.pinnedIds.filter((id) =>
-        data.tasks.some((task) => task.id === id && task.status !== 'Completed'),
-      );
-      data.focusId = data.pinnedIds[0] || null;
-      if (isFinanceCloudOnly()) {
-        if (memory) {
-          data.transactions = structuredClone(memory.transactions);
-          data.accounts = structuredClone(memory.accounts);
-        } else {
-          const hadLocalFinance = data.transactions.length > 0 ||
-            data.accounts.some((account) => account.openingBalance !== 0);
-          data.transactions = [];
-          data.accounts = data.accounts.map((account) => ({ ...account, openingBalance: 0 }));
-          if (hadLocalFinance)
-            localStorage.setItem(stateKey(), JSON.stringify(withoutLocalFinance(data)));
-        }
-      }
-      memory = data;
-      return data;
+    } else {
+      data = memory ? structuredClone(memory) : seed();
     }
-    if (!memory) {
-      memory = seed();
-      localStorage.setItem(stateKey(), JSON.stringify(memory));
-    }
-    return structuredClone(memory);
-  } catch {
+    if (!Array.isArray(data.pinnedIds)) data.pinnedIds = data.focusId ? [data.focusId] : [];
+    data.pinnedIds = data.pinnedIds.filter((id) =>
+      data.tasks.some((task) => task.id === id && task.status !== 'Completed'),
+    );
+    data.focusId = data.pinnedIds[0] || null;
+
+    const original = JSON.stringify(data);
+    const pending = readPendingChanges(key);
+    if (pending) data = validateState(applyPendingChanges(data, pending));
+    const serialized = JSON.stringify(data);
+    if (!raw || serialized !== original) localStorage.setItem(key, serialized);
+    memory = data;
+    return data;
+  } catch (error) {
     if (!memory) memory = seed();
-    announceError('Browser storage is unavailable. Export a backup before closing this page.');
+    announceError(
+      error?.message || 'Saved data or offline changes could not be read. Nothing was deleted.',
+    );
     return structuredClone(memory);
   }
 }
-export function update(mutator, { preserveDemo = false } = {}) {
-  const state = getState();
+export function update(mutator, { preserveDemo = false, origin = 'local' } = {}) {
+  const before = structuredClone(getState());
+  const state = structuredClone(before);
   mutator(state);
   pruneExpiredTransactions(state);
   if (!preserveDemo) state.demo = false;
+  let queued = false;
   try {
-    const localState = isFinanceCloudOnly() ? withoutLocalFinance(state) : state;
-    localStorage.setItem(stateKey(), JSON.stringify(localState));
+    const pending = origin === 'remote' ? null : createPendingChanges(before, state);
+    if (pending) {
+      savePendingChanges(stateKey(), pending);
+      queued = true;
+    }
+    localStorage.setItem(stateKey(), JSON.stringify(state));
     memory = state;
   } catch {
-    throw new Error(
-      'Your changes could not be saved. Storage may be full or blocked. Export a backup first.',
-    );
+    if (queued) {
+      memory = state;
+      announceError('Your change is safely queued on this device and will be restored when My Dock opens again.');
+    } else {
+      memory = before;
+      throw new Error(
+        'Your changes could not be saved. Storage may be full or blocked. Export a backup first.',
+      );
+    }
   }
   window.dispatchEvent(new CustomEvent('dock:change'));
-  if (isFinanceCloudOnly() && isFinanceCloudReady() && window.parent !== window) {
+  if (window.parent !== window) {
     window.parent.postMessage(
       {
         type: 'mydock:finance-update',
