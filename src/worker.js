@@ -1,8 +1,7 @@
 const OWNER = 'yukimasaishizawa';
 const PRIVATE_REPO = 'database';
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-const ALLOWED_EXTENSIONS =
-  /\.(json|md|markdown|csv|txt|yaml|yml|toml|html|htm|pdf|png|jpe?g|gif|webp|avif|bmp|ico|svg|js|mjs|css|xml|log|ini|sql|py|sh|ts|tsx|jsx)$/i;
+const ALLOWED_CORS_ORIGINS = new Set(['https://yukimasaishizawa.github.io']);
 const CONTENT_TYPES = {
   json: 'application/json; charset=utf-8',
   md: 'text/markdown; charset=utf-8',
@@ -60,6 +59,24 @@ function jsonResponse(value, status = 200) {
   });
 }
 
+function withCors(request, response) {
+  const origin = request.headers.get('Origin');
+  if (!origin || !ALLOWED_CORS_ORIGINS.has(origin)) return response;
+
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', origin);
+  const vary = headers.get('Vary');
+  if (!vary) headers.set('Vary', 'Origin');
+  else if (!vary.split(',').some((value) => value.trim().toLowerCase() === 'origin'))
+    headers.set('Vary', `${vary}, Origin`);
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 function isSafeRepositoryPath(path, allowRoot = false) {
   if (typeof path !== 'string' || path.length > 1024 || path.startsWith('/') || /[\\\u0000-\u001f\u007f]/.test(path))
     return false;
@@ -70,7 +87,7 @@ function isSafeRepositoryPath(path, allowRoot = false) {
 }
 
 function isValidFilePath(path) {
-  return isSafeRepositoryPath(path) && ALLOWED_EXTENSIONS.test(path);
+  return isSafeRepositoryPath(path);
 }
 
 function contentTypeFor(path) {
@@ -113,24 +130,6 @@ async function authenticateFirebase(request, env) {
   return { userId: user.localId, idToken: match[1] };
 }
 
-async function getAllowedPaths(userId, idToken, env) {
-  const base = String(env.FIREBASE_DATABASE_URL || '').replace(/\/$/, '');
-  const databasePath = `users/${encodeURIComponent(userId)}/privateFiles/allowedPaths.json`;
-  const response = await fetch(`${base}/${databasePath}?auth=${encodeURIComponent(idToken)}`, {
-    headers: { Accept: 'application/json' },
-    cache: 'no-store',
-  });
-  if (!response.ok) throw new Error('Firebase path list read was denied.');
-
-  const stored = await response.json();
-  const paths = Array.isArray(stored)
-    ? stored
-    : stored && typeof stored === 'object'
-      ? Object.values(stored)
-      : [];
-  return [...new Set(paths.filter(isValidFilePath))];
-}
-
 function githubContentsUrl(path, query = '') {
   const encodedPath = path ? `/${path.split('/').map(encodeURIComponent).join('/')}` : '';
   return `https://api.github.com/repos/${OWNER}/${PRIVATE_REPO}/contents${encodedPath}${query}`;
@@ -156,13 +155,6 @@ async function handleRepositoryList(request, env, auth) {
   const requestedPath = new URL(request.url).searchParams.get('path') ?? '';
   if (!isSafeRepositoryPath(requestedPath, true))
     return textResponse('The folder path is invalid.', 400);
-
-  let allowedPaths;
-  try {
-    allowedPaths = await getAllowedPaths(auth.userId, auth.idToken, env);
-  } catch {
-    return textResponse('Could not read the Firebase file-path list. Check Realtime Database Rules and try again.', 503);
-  }
 
   let response;
   try {
@@ -193,7 +185,6 @@ async function handleRepositoryList(request, env, auth) {
       type: item.type,
       size: Number.isFinite(item.size) ? item.size : 0,
       supported: item.type === 'dir' || isValidFilePath(item.path),
-      allowed: item.type === 'file' && allowedPaths.includes(item.path),
     }))
     .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
 
@@ -204,15 +195,6 @@ async function handlePrivateFile(request, env, auth) {
   const path = new URL(request.url).searchParams.get('path');
   if (!isValidFilePath(path))
     return textResponse('Choose a supported file in the private repository.', 400);
-
-  let allowedPaths;
-  try {
-    allowedPaths = await getAllowedPaths(auth.userId, auth.idToken, env);
-  } catch {
-    return textResponse('Could not read the Firebase file-path list. Check Realtime Database Rules and try again.', 503);
-  }
-  if (!allowedPaths.includes(path))
-    return textResponse('This file is not on your Firebase allowlist.', 403);
 
   let response;
   try {
@@ -244,20 +226,44 @@ async function handlePrivateFile(request, env, auth) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/db' || url.pathname === '/api/db/list') {
-      if (request.method !== 'GET')
-        return new Response('Method not allowed.', {
-          status: 405,
-          headers: { Allow: 'GET', 'Cache-Control': 'no-store' },
-        });
-      if (!env.FIREBASE_API_KEY || !env.FIREBASE_DATABASE_URL || !env.DB_ALLOWED_FIREBASE_UID || !env.GITHUB_TOKEN)
-        return textResponse('Private repository access is not fully configured.', 503);
+    const isPrivateApi = url.pathname === '/api/db' || url.pathname === '/api/db/list';
+    if (!isPrivateApi) return env.ASSETS.fetch(request);
 
+    if (request.method === 'OPTIONS')
+      return withCors(
+        request,
+        new Response(null, {
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Accept',
+            'Access-Control-Max-Age': '86400',
+            'Cache-Control': 'no-store',
+          },
+        }),
+      );
+
+    let response;
+    if (request.method !== 'GET') {
+      response = new Response('Method not allowed.', {
+        status: 405,
+        headers: { Allow: 'GET, OPTIONS', 'Cache-Control': 'no-store' },
+      });
+    } else if (
+      !env.FIREBASE_API_KEY ||
+      !env.FIREBASE_DATABASE_URL ||
+      !env.DB_ALLOWED_FIREBASE_UID ||
+      !env.GITHUB_TOKEN
+    ) {
+      response = textResponse('Private repository access is not fully configured.', 503);
+    } else {
       const auth = await authenticateFirebase(request, env);
-      if (auth.error) return auth.error;
-      if (url.pathname === '/api/db/list') return handleRepositoryList(request, env, auth);
-      return handlePrivateFile(request, env, auth);
+      if (auth.error) response = auth.error;
+      else if (url.pathname === '/api/db/list')
+        response = await handleRepositoryList(request, env, auth);
+      else response = await handlePrivateFile(request, env, auth);
     }
-    return env.ASSETS.fetch(request);
+
+    return withCors(request, response);
   },
 };
