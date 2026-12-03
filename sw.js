@@ -1,7 +1,6 @@
-const CACHE = 'mydock-shell-__BUILD_HASH__-v2';
+const CACHE = 'mydock-shell-__BUILD_HASH__-v3';
 const ROOT = new URL('./', self.location.href);
 const ASSETS = [
-  './',
   './index.html',
   './style.css',
   './script.js',
@@ -10,6 +9,8 @@ const ASSETS = [
   './manifest.json',
   './js/ui.js',
   './js/storage.js',
+  './js/offline-queue.js',
+  './js/cloud-sync.js',
   './js/tasks.js',
   './js/dashboard.js',
   './js/files.js',
@@ -32,16 +33,14 @@ const ASSETS = [
 ];
 self.addEventListener('install', (event) =>
   event.waitUntil(
-    caches.open(CACHE).then((cache) =>
-      Promise.all(
-        ASSETS.map(async (path) => {
-          try {
-            const response = await fetch(new URL(path, ROOT), { cache: 'reload' });
-            if (response.ok) await cache.put(new URL(path, ROOT), response);
-          } catch {}
-        }),
-      ),
-    ),
+    caches.open(CACHE).then(async (cache) => {
+      try {
+        await cache.addAll(ASSETS.map((path) => new URL(path, ROOT).href));
+      } catch (error) {
+        await caches.delete(CACHE);
+        throw error;
+      }
+    }),
   ),
 );
 self.addEventListener('activate', (event) =>
@@ -66,6 +65,18 @@ self.addEventListener('fetch', (event) => {
     !url.pathname.startsWith(ROOT.pathname)
   )
     return;
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(async () =>
+        (await caches.match(new URL('./index.html', ROOT))) ||
+        new Response('My Dock has not been cached on this device yet. Open it online once first.', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }),
+      ),
+    );
+    return;
+  }
   if (!ASSETS.some((path) => new URL(path, ROOT).pathname === url.pathname)) return;
   event.respondWith(
     fetch(event.request)
