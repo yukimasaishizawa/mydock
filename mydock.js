@@ -11,6 +11,8 @@ import {
   selectWorkspace,
   isFinanceCloudReady,
   setFinanceCloudReady,
+  rememberedFirebaseUserId,
+  rememberFirebaseUserId,
 } from './js/storage.js';
 import { icon, escapeHTML, toast, modal, closeModal, downloadJSON } from './js/ui.js';
 import { renderDashboard, relockBalances } from './js/dashboard.js';
@@ -36,6 +38,8 @@ let firebaseAvailable = false;
 let firebaseUnavailableReason = '';
 let authReady = false;
 let appStarted = false;
+let activeWorkspaceId = null;
+let firebaseInitialization = null;
 let settingsBody = null;
 let cloudStatus = 'local';
 let authFallbackTimer = null;
@@ -135,8 +139,7 @@ window.addEventListener('message', (event) => {
     event.origin !== location.origin ||
     event.source !== frame?.contentWindow ||
     currentTab !== 'expenses' ||
-    event.data?.type !== 'mydock:finance-update' ||
-    !isFinanceCloudReady()
+    event.data?.type !== 'mydock:finance-update'
   )
     return;
   try {
@@ -161,6 +164,7 @@ function connection() {
 window.addEventListener('online', () => {
   connection();
   if (firebaseUser) setCloudStatus('connecting');
+  if (!firebaseAvailable) initializeFirebaseAuth();
 });
 window.addEventListener('offline', () => {
   connection();
@@ -276,7 +280,7 @@ function firebaseErrorMessage(error) {
 }
 function cloudStatusText() {
   return {
-    local: 'Local workspace — sign in and sync to enable Expenses.',
+    local: 'Local workspace — offline edits are kept on this device until Firebase sync is available.',
     connecting: 'Connecting to your private Firebase workspace…',
     syncing: 'Saving changes to your Firebase workspace…',
     synced: 'Your workspace is synced with Firebase.',
@@ -354,14 +358,18 @@ function renderCloudAuth(body = settingsBody) {
     }
   };
 }
-function activateWorkspace(user) {
+function activateWorkspace(user, workspaceIdOverride = null) {
   clearTimeout(authFallbackTimer);
   authFallbackTimer = null;
-  const previousUid = firebaseUser?.uid || null;
-  const nextUid = user?.uid || null;
-  const changed = !authReady || previousUid !== nextUid;
+  const previousWorkspaceId = activeWorkspaceId;
+  const nextUid = workspaceIdOverride ?? user?.uid ?? null;
+  const changed = !authReady || previousWorkspaceId !== nextUid;
+  activeWorkspaceId = nextUid;
   firebaseUser = user || null;
   authReady = true;
+  if (user) rememberFirebaseUserId(user.uid);
+  else if (changed && previousWorkspaceId && workspaceIdOverride === null)
+    rememberFirebaseUserId(null);
   if (changed) {
     workspaceTransition = true;
     try {
@@ -402,27 +410,35 @@ function activateWorkspace(user) {
   if (pill) pill.textContent = firebaseUser ? 'Firebase sync' : 'Local workspace';
 }
 async function initializeFirebaseAuth() {
+  if (firebaseAvailable || firebaseInitialization) return firebaseInitialization;
   authFallbackTimer = setTimeout(() => {
-    if (!authReady) activateWorkspace(null);
+    if (!authReady) activateWorkspace(null, rememberedFirebaseUserId());
   }, 1500);
+  firebaseInitialization = (async () => {
+    try {
+      firebaseModule = await import('./script.js');
+      firebaseAvailable = true;
+      renderCloudAuth();
+      firebaseModule.observeUser(
+        (user) => activateWorkspace(user),
+        (error) => {
+          if (!authReady) activateWorkspace(null, rememberedFirebaseUserId());
+          renderCloudAuth();
+          setCloudStatus('error', error);
+        },
+      );
+    } catch (error) {
+      firebaseAvailable = false;
+      firebaseUnavailableReason = firebaseErrorMessage(error);
+      activateWorkspace(null, rememberedFirebaseUserId());
+      renderCloudAuth();
+      setCloudStatus('error', error);
+    }
+  })();
   try {
-    firebaseModule = await import('./script.js');
-    firebaseAvailable = true;
-    renderCloudAuth();
-    firebaseModule.observeUser(
-      (user) => activateWorkspace(user),
-      (error) => {
-        if (!authReady) activateWorkspace(null);
-        renderCloudAuth();
-        setCloudStatus('error', error);
-      },
-    );
-  } catch (error) {
-    firebaseAvailable = false;
-    firebaseUnavailableReason = firebaseErrorMessage(error);
-    activateWorkspace(null);
-    renderCloudAuth();
-    setCloudStatus('error', error);
+    await firebaseInitialization;
+  } finally {
+    firebaseInitialization = null;
   }
 }
 function settings() {
@@ -432,9 +448,9 @@ function settings() {
     'Your workspace',
     `
     <div class="settings-note" id="cloud-auth-panel"></div>
-    <div class="settings-note">${icon('shield', 18)} <strong>Your data, your workspace.</strong><br>Tasks and work records stay on this device until you sign in. Expenses require Firebase sign-in and confirmed sync; any pre-existing device expense data is retained only during migration. Files remain on this device. Preview and the published site have separate storage.</div>
+    <div class="settings-note">${icon('shield', 18)} <strong>Your data, your workspace.</strong><br>Edits to tasks, expenses, and work records are saved on this device first. When this device reconnects and Firebase is available, pending edits sync to your signed-in workspace and are removed locally only after Firebase confirms the write. Files remain on this device. Preview and the published site have separate storage.</div>
     <p class="muted small-text">Your name is saved on this device and reused on future visits. It can be changed here at any time.</p><form id="profile-form" class="form-grid"><label class="field">Your name<input name="name" value="${escapeHTML(s.profile.name)}" maxlength="60" required></label><label class="field">Profile email (optional; syncs with this workspace)<input name="email" type="email" value="${escapeHTML(s.profile.email || '')}"></label><div class="full"><button class="btn primary small">Save profile</button></div></form>
-    <div class="divider"></div><h3>Keep a little peace of mind</h3><p class="muted small-text">Back up your entire workspace, including files. Browser storage can be cleared by your device. Restoring a backup with expense data requires a confirmed Firebase sync.</p><div class="settings-actions"><button class="btn" id="backup-all">${icon('upload', 15)} Export backup</button><button class="btn" id="restore-all">${icon('download', 15)} Restore backup</button><input type="file" id="backup-input" accept="application/json,.json" hidden></div>
+    <div class="divider"></div><h3>Keep a little peace of mind</h3><p class="muted small-text">Back up your entire workspace, including files. Browser storage can be cleared by your device. Restored workspace changes are saved locally first and sync to Firebase when available.</p><div class="settings-actions"><button class="btn" id="backup-all">${icon('upload', 15)} Export backup</button><button class="btn" id="restore-all">${icon('download', 15)} Restore backup</button><input type="file" id="backup-input" accept="application/json,.json" hidden></div>
     <div class="divider"></div><h3>A space on your home screen</h3><p class="muted small-text">Install My Dock for an app-like, offline-ready workspace. On Safari, use Share → Add to Home Screen (iPhone), or File → Add to Dock (Mac). Other browsers may offer an install button in their address bar.</p><button class="btn" id="install-app">${icon('plus', 15)} Install My Dock</button>
     <div class="divider"></div><h3>Local access</h3><p class="muted small-text">No local password is used. Anyone with access to this browser profile can open its local data. Firebase authentication remains separate.</p>
     <div class="divider"></div><h3>Make it yours</h3>
@@ -444,7 +460,7 @@ function settings() {
     <div class="settings-actions">
       <button class="btn danger" id="start-fresh">Start fresh</button>
     </div>
-    <p class="muted" style="font-size:10px;margin:20px 0 0">My Dock 1.0 · Saved on this origin · Weather by Open-Meteo<br>Files are kept in IndexedDB. Tasks and work data use LocalStorage; Expenses use Firebase after sync.</p>`,
+    <p class="muted" style="font-size:10px;margin:20px 0 0">My Dock 1.0 · Saved on this origin · Weather by Open-Meteo<br>Files are kept in IndexedDB. Workspace data is cached locally and synced to Firebase after sign-in.</p>`,
   );
   settingsBody = body;
   renderCloudAuth(body);
@@ -487,11 +503,6 @@ function settings() {
         throw new Error('This is not a My Dock backup.');
       const restored = validateState(backup.state);
       if (!Array.isArray(backup.files)) throw new Error('Backup files are missing.');
-      const hasExpenseData =
-        restored.transactions.length > 0 ||
-        restored.accounts.some((account) => account.openingBalance !== 0);
-      if (hasExpenseData && !isFinanceCloudReady())
-        throw new Error('Sign in to Firebase and wait for sync before restoring expense data.');
       if (
         !window.confirm(
           'Replace all current tasks, notes, transactions, work records and files with this backup? Export a backup first if you want to keep them.',
@@ -530,14 +541,6 @@ function settings() {
       );
   };
   body.querySelector('#start-fresh').onclick = async () => {
-    const current = getState();
-    const hasExpenseData =
-      current.transactions.length > 0 ||
-      current.accounts.some((account) => account.openingBalance !== 0);
-    if (hasExpenseData && firebaseUser && !isFinanceCloudReady()) {
-      toast('Wait for Firebase sync before clearing expense data.');
-      return;
-    }
     if (
       window.confirm(
         'Remove all tasks, transactions, shifts and opening balances? Local files and your profile are kept. Export a backup first.',
