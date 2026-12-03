@@ -1,6 +1,5 @@
 const OWNER = 'yukimasaishizawa';
 const PRIVATE_REPO = 'database';
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const ALLOWED_CORS_ORIGINS = new Set(['https://yukimasaishizawa.github.io']);
 const CONTENT_TYPES = {
   json: 'application/json; charset=utf-8',
@@ -204,16 +203,7 @@ async function handlePrivateFile(request, env, auth) {
   }
   if (!response.ok) return repositoryError(response, 'file');
 
-  let body;
-  try {
-    body = await response.arrayBuffer();
-  } catch {
-    return textResponse('The repository file could not be read.', 502);
-  }
-  if (body.byteLength > MAX_RESPONSE_BYTES)
-    return textResponse('File is too large to preview (2 MB maximum).', 413);
-
-  return new Response(body, {
+  return new Response(response.body, {
     headers: {
       'Content-Type': contentTypeFor(path),
       'Cache-Control': 'no-store',
