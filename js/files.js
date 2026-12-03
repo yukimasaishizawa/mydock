@@ -13,6 +13,7 @@ let currentPath = '';
 let search = '';
 let layout = 'grid';
 let activeContainer = null;
+let filesFirebaseUser = null;
 let renderSequence = 0;
 let records = [];
 let busy = false;
@@ -360,28 +361,17 @@ function setBusy(value) {
 
 const PRIVATE_TEXT_EXTENSIONS = /\.(json|md|markdown|csv|txt|yaml|yml|toml|html|htm|js|mjs|css|xml|log|ini|sql|py|sh|ts|tsx|jsx|svg)$/i;
 const PRIVATE_IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
-const PRIVATE_FILE_EXTENSIONS = /\.(json|md|markdown|csv|txt|yaml|yml|toml|html|htm|pdf|png|jpe?g|gif|webp|avif|bmp|ico|svg|js|mjs|css|xml|log|ini|sql|py|sh|ts|tsx|jsx)$/i;
+const PRIVATE_AUDIO_EXTENSIONS = /\.(aac|flac|m4a|mid|midi|mp3|oga|ogg|opus|wav)$/i;
+const PRIVATE_VIDEO_EXTENSIONS = /\.(avi|m4v|mkv|mov|mp4|mpeg|mpg|ogv|webm)$/i;
+const PRIVATE_API_BASE = 'https://mydock.yukimasaishizawa.workers.dev';
 let filesMode = 'repository';
 
-function validatePrivatePath(value) {
-  const path = String(value || '').trim();
-  if (
-    !path ||
-    path.length > 1024 ||
-    path.startsWith('/') ||
-    /[\\\u0000-\u001f\u007f]/.test(path)
-  )
-    throw new Error('Choose a relative file path inside the repository.');
-  const parts = path.split('/');
-  if (parts.some((part) => !part || part === '.' || part === '..' || part.length > 255))
-    throw new Error('The path contains an empty or unsafe folder name.');
-  if (!PRIVATE_FILE_EXTENSIONS.test(path))
-    throw new Error('This file type is not supported for preview.');
-  return path;
+function privateApiUrl(path) {
+  return `${PRIVATE_API_BASE}${path}`;
 }
 
 async function loadPrivateData(filePath, idToken) {
-  const response = await fetch(`/api/db?path=${encodeURIComponent(filePath)}`, {
+  const response = await fetch(privateApiUrl(`/api/db?path=${encodeURIComponent(filePath)}`), {
     headers: { Accept: '*/*', Authorization: `Bearer ${idToken}` },
     cache: 'no-store',
   });
@@ -390,20 +380,29 @@ async function loadPrivateData(filePath, idToken) {
     const contentType = response.headers.get('content-type') || '';
     if (/text\/html/i.test(contentType) || /There isn't a GitHub Pages site here/i.test(body))
       throw new Error(
-        'This API request reached a web page instead of the Cloudflare Worker. GitHub Pages cannot run /api/db; deploy and open the Cloudflare Worker + Static Assets site to browse this repository.',
+        'The request did not reach the Cloudflare Worker API. Check the Cloudflare deployment and API URL.',
       );
     throw new Error(body || `Fetch failed (${response.status}).`);
   }
   return response.blob();
 }
 
-function privateFileKind(filePath) {
+function privateFileKind(filePath, mimeType = '') {
   const name = filePath.toLowerCase();
+  const mime = String(mimeType || '').toLowerCase();
   if (/\.(html|htm)$/.test(name)) return 'html';
-  if (name.endsWith('.pdf')) return 'pdf';
-  if (PRIVATE_IMAGE_EXTENSIONS.test(name)) return 'image';
+  if (name.endsWith('.pdf') || mime === 'application/pdf') return 'pdf';
+  if (PRIVATE_IMAGE_EXTENSIONS.test(name) || mime.startsWith('image/')) return 'image';
   if (/\.(md|markdown)$/.test(name)) return 'markdown';
-  return 'text';
+  if (PRIVATE_AUDIO_EXTENSIONS.test(name) || mime.startsWith('audio/')) return 'audio';
+  if (PRIVATE_VIDEO_EXTENSIONS.test(name) || mime.startsWith('video/')) return 'video';
+  if (
+    PRIVATE_TEXT_EXTENSIONS.test(name) ||
+    mime.startsWith('text/') ||
+    /application\/(json|xml|javascript)/.test(mime)
+  )
+    return 'text';
+  return 'binary';
 }
 
 function displayPrivateData(filePath, body) {
@@ -417,9 +416,63 @@ function displayPrivateData(filePath, body) {
   return body;
 }
 
+async function readPrivateText(filePath, blob) {
+  if (blob.size > MAX_PREVIEW) return null;
+  const mime = String(blob.type || '').toLowerCase();
+  const declaredText =
+    PRIVATE_TEXT_EXTENSIONS.test(filePath) ||
+    mime.startsWith('text/') ||
+    /application\/(json|xml|javascript)/.test(mime);
+  if (!declaredText) {
+    const sample = new Uint8Array(await blob.slice(0, Math.min(blob.size, 4096)).arrayBuffer());
+    if (sample.includes(0)) return null;
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(sample);
+    } catch {
+      return null;
+    }
+  }
+  return blob.text();
+}
+
+function privateViewerDocument(filePath, blob, text, kind, sourceUrl) {
+  const name = escapeHTML(filePath.split('/').pop());
+  const mime = escapeHTML(blob.type || 'application/octet-stream');
+  const source = escapeHTML(sourceUrl);
+  let preview = '';
+  if (kind === 'html') {
+    preview = `<iframe title="Sandboxed HTML preview" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHTML(text || '')}"></iframe>`;
+  } else if (kind === 'image') {
+    preview = `<img alt="${name}" src="${source}">`;
+  } else if (kind === 'pdf') {
+    preview = `<iframe title="PDF preview" src="${source}"></iframe>`;
+  } else if (kind === 'markdown' && text !== null) {
+    preview = `<article class="markdown">${markdown(text)}</article>`;
+  } else if (kind === 'audio') {
+    preview = `<audio controls preload="metadata" src="${source}"></audio>`;
+  } else if (kind === 'video') {
+    preview = `<video controls preload="metadata" src="${source}"></video>`;
+  } else if (text !== null) {
+    preview = `<pre>${escapeHTML(displayPrivateData(filePath, text))}</pre>`;
+  } else {
+    preview = `<div class="binary"><h2>${name}</h2><p>This file format cannot be rendered inline by the browser.</p><p>${mime} · ${escapeHTML(formatSize(blob.size))}</p><a class="download" href="${source}" download="${name}">Download file</a></div>`;
+  }
+
+  const codeMode = text !== null
+    ? `<section class="pane"><div class="modebar" role="group" aria-label="File display mode"><button type="button" data-view-mode="preview" aria-pressed="true">Preview</button><button type="button" data-view-mode="code" aria-pressed="false">Code</button></div><div id="preview-pane">${preview}</div><div id="code-pane" hidden><pre>${escapeHTML(displayPrivateData(filePath, text))}</pre></div></section>`
+    : `<section class="pane">${preview}</section>`;
+
+  const toggleScript = text !== null
+    ? `<script>for(const button of document.querySelectorAll('[data-view-mode]'))button.addEventListener('click',()=>{const code=button.dataset.viewMode==='code';document.getElementById('preview-pane').hidden=code;document.getElementById('code-pane').hidden=!code;for(const item of document.querySelectorAll('[data-view-mode]'))item.setAttribute('aria-pressed',String(item===button));});window.addEventListener('pagehide',()=>URL.revokeObjectURL(${JSON.stringify(sourceUrl)}));</script>`
+    : `<script>window.addEventListener('pagehide',()=>URL.revokeObjectURL(${JSON.stringify(sourceUrl)}));</script>`;
+
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name} — My Dock</title><style>body{margin:0;padding:24px;background:#f8f7f3;color:#39392f;font:15px system-ui,sans-serif}header{display:flex;align-items:center;justify-content:space-between;gap:16px;max-width:1100px;margin:0 auto 16px}h1{margin:0;font-size:22px;overflow-wrap:anywhere}header p{margin:6px 0 0;color:#89877e;font-size:13px}.download,.modebar button{border:1px solid #e9e7df;border-radius:10px;background:#fffefb;color:#39392f;padding:9px 13px;text-decoration:none;cursor:pointer}.modebar{display:flex;gap:6px;max-width:1100px;margin:0 auto 10px}.modebar [aria-pressed=true]{background:#f8e6dc;border-color:#bf7155}.pane{box-sizing:border-box;max-width:1100px;margin:0 auto;padding:18px;border:1px solid #e9e7df;border-radius:16px;background:#fffefb;overflow:auto}.pane[hidden]{display:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px ui-monospace,monospace}iframe{display:block;width:100%;height:70vh;min-height:400px;border:0;background:#fff}img,video{display:block;max-width:100%;max-height:75vh;margin:auto}audio{width:100%}.markdown{line-height:1.65}.binary{padding:24px;text-align:center;color:#89877e}.binary h2{color:#39392f;overflow-wrap:anywhere}@media(max-width:600px){body{padding:12px}header{align-items:flex-start}.pane{padding:12px}}</style></head><body><header><div><h1>${name}</h1><p>${mime} · ${escapeHTML(formatSize(blob.size))}</p></div><a class="download" href="${source}" download="${name}">Download</a></header>${codeMode}${toggleScript}</body></html>`;
+}
+
 /** Render the private GitHub repository browser plus the existing device file library. */
 export async function renderFiles(container, { user } = {}) {
   const renderId = ++renderSequence;
+  filesFirebaseUser = user || null;
   container.innerHTML = `
     <section class="page-head">
       <div><p class="eyebrow">YOUR FILES</p><h1>Files</h1><p class="muted">Browse your private repository or files stored in this browser.</p></div>
@@ -439,7 +492,7 @@ export async function renderFiles(container, { user } = {}) {
           <aside class="file-sidebar" data-repo-sidebar aria-label="Repository locations"></aside>
           <div><p class="small-text" data-repo-status role="status" aria-live="polite" style="padding:14px 22px 0"></p><div data-repo-results aria-live="polite"></div></div>
         </div>
-        <p class="muted small-text" style="margin:15px 0 0">Files can be opened only after adding their exact repository path to your Firebase allowlist. Supported previews: HTML (sandboxed), images, PDF, Markdown, and text/code up to 2 MB.</p>
+        <p class="muted small-text" style="margin:15px 0 0">Browse and open files directly. Select a filename to open it in a new tab, or choose Preview to view it here. Access is limited to your authenticated Firebase account.</p>
       </section>
     </section>
     <section data-files-device hidden>
@@ -462,8 +515,6 @@ export async function renderFiles(container, { user } = {}) {
   const repoResults = container.querySelector('[data-repo-results]');
   const repoSidebar = container.querySelector('[data-repo-sidebar]');
   const repoBreadcrumbs = container.querySelector('[data-repo-breadcrumbs]');
-  let firebaseApi = null;
-  let allowedPaths = [];
   let repoPath = '';
   let repoEntries = [];
   let repoSearch = '';
@@ -505,8 +556,7 @@ export async function renderFiles(container, { user } = {}) {
       const query = repoSearch.trim().toLocaleLowerCase();
       return entry.name.toLocaleLowerCase().includes(query) || entry.path.toLocaleLowerCase().includes(query);
     });
-    const permitted = allowedPaths.map((path) => `<div class="row between gap" role="listitem" style="padding:6px 0"><code>${escapeHTML(path)}</code><button class="btn ghost small" type="button" data-repo-revoke="${escapeHTML(path)}" aria-label="Remove access to ${escapeHTML(path)}">Remove</button></div>`).join('');
-    repoSidebar.innerHTML = `<button class="btn ghost ${!repoPath ? 'active' : ''}" type="button" data-repo-open="">${icon('folder', 17)} Repository root</button>${folders.map((entry) => `<button class="btn ghost" type="button" data-repo-open="${escapeHTML(entry.path)}">${icon('folder', 16)} ${escapeHTML(entry.name)}</button>`).join('')}<div class="divider"></div><div class="section-title">FIREBASE ALLOWLIST</div>${permitted || '<p class="muted">No paths allowed yet.</p>'}`;
+    repoSidebar.innerHTML = `<button class="btn ghost ${!repoPath ? 'active' : ''}" type="button" data-repo-open="">${icon('folder', 17)} Repository root</button>${folders.map((entry) => `<button class="btn ghost" type="button" data-repo-open="${escapeHTML(entry.path)}">${icon('folder', 16)} ${escapeHTML(entry.name)}</button>`).join('')}<div class="divider"></div><div class="section-title">PRIVATE ACCESS</div><p class="muted">${user ? 'Authenticated with Firebase. Files open without per-file approval.' : 'Sign in with your Firebase account to browse.'}</p>`;
     container.querySelectorAll('[data-repo-layout]').forEach((button) => {
       const selected = button.dataset.repoLayout === repoLayout;
       button.classList.toggle('active', selected);
@@ -521,23 +571,20 @@ export async function renderFiles(container, { user } = {}) {
       return;
     }
     if (repoLayout === 'list') {
-      repoResults.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Access</th><th>Action</th></tr></thead><tbody>${entries.map((entry) => {
+      repoResults.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Action</th></tr></thead><tbody>${entries.map((entry) => {
         const path = escapeHTML(entry.path);
         const name = escapeHTML(entry.name);
         if (entry.type === 'dir') return `<tr><td><button class="btn ghost small" type="button" data-repo-open="${path}">${icon('folder', 16)} ${name}</button></td><td>Folder</td><td>—</td><td><button class="btn ghost small" type="button" data-repo-open="${path}">Open</button></td></tr>`;
-        const allowed = allowedPaths.includes(entry.path);
-        const supported = entry.supported;
-        return `<tr><td>${supported ? `<button class="btn ghost small" type="button" data-repo-preview="${path}" ${allowed ? '' : 'disabled'}>${icon('file', 16)} ${name}</button>` : `${icon('file', 16)} ${name}`}</td><td>${escapeHTML(entry.name.split('.').pop().toUpperCase())} · ${escapeHTML(formatSize(entry.size))}</td><td><span class="badge">${supported ? allowed ? 'Allowed' : 'Not allowed' : 'Unsupported'}</span></td><td>${supported ? `<button class="btn ${allowed ? 'ghost' : ''} small" type="button" data-repo-access="${path}">${allowed ? 'Remove access' : 'Allow file'}</button>` : '—'}</td></tr>`;
+        const type = entry.name.includes('.') ? escapeHTML(entry.name.split('.').pop().toUpperCase()) : 'FILE';
+        return `<tr><td><button class="btn ghost small" type="button" data-repo-open-file="${path}">${icon('file', 16)} ${name}</button></td><td>${type}</td><td>${escapeHTML(formatSize(entry.size))}</td><td><button class="btn small" type="button" data-repo-preview="${path}">${icon('eye', 15)} Preview</button></td></tr>`;
       }).join('')}</tbody></table></div>`;
     } else {
       repoResults.innerHTML = `<div class="file-grid">${entries.map((entry) => {
         const path = escapeHTML(entry.path);
         const name = escapeHTML(entry.name);
         if (entry.type === 'dir') return `<article class="file-card"><button class="btn ghost full" type="button" data-repo-open="${path}">${icon('folder', 34)}<strong>${name}</strong></button><p class="muted">Folder</p></article>`;
-        const allowed = allowedPaths.includes(entry.path);
-        const supported = entry.supported;
-        const action = supported ? `<div class="row"><button class="btn ghost small" type="button" data-repo-access="${path}">${allowed ? 'Remove access' : 'Allow file'}</button><button class="btn small" type="button" data-repo-preview="${path}" ${allowed ? '' : 'disabled'}>${icon('eye', 15)} Preview</button></div>` : '<p class="muted">Unsupported preview type</p>';
-        return `<article class="file-card"><button class="btn ghost full" type="button" data-repo-preview="${path}" ${supported && allowed ? '' : 'disabled'}>${icon(supported ? 'file' : 'code', 32)}<strong>${name}</strong></button><span class="badge">${supported ? allowed ? 'Allowed' : 'Needs access' : 'Unsupported'}</span><p class="muted">${escapeHTML(formatSize(entry.size))}</p>${action}</article>`;
+        const type = entry.name.includes('.') ? escapeHTML(entry.name.split('.').pop().toUpperCase()) : 'FILE';
+        return `<article class="file-card"><button class="btn ghost full" type="button" data-repo-open-file="${path}">${icon('file', 32)}<strong>${name}</strong></button><p class="muted">${type} · ${escapeHTML(formatSize(entry.size))}</p><div class="row"><button class="btn small" type="button" data-repo-preview="${path}">${icon('eye', 15)} Preview</button></div></article>`;
       }).join('')}</div>`;
     }
   };
@@ -552,7 +599,7 @@ export async function renderFiles(container, { user } = {}) {
     drawRepository();
     try {
       const token = await user.getIdToken();
-      const response = await fetch(`/api/db/list?path=${encodeURIComponent(repoPath)}`, {
+      const response = await fetch(privateApiUrl(`/api/db/list?path=${encodeURIComponent(repoPath)}`), {
         headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
@@ -563,14 +610,14 @@ export async function renderFiles(container, { user } = {}) {
           /There isn't a GitHub Pages site here/i.test(body)
         )
           throw new Error(
-            'This API request reached a web page instead of the Cloudflare Worker. GitHub Pages cannot run /api/db; deploy and open the Cloudflare Worker + Static Assets site to browse this repository.',
+            'The request did not reach the Cloudflare Worker API. Check the Cloudflare deployment and API URL.',
           );
         throw new Error(body || `Repository request failed (${response.status}).`);
       }
       const result = JSON.parse(body);
       if (requestId !== repoRequest || !repoPanel.isConnected) return;
       repoEntries = Array.isArray(result.entries) ? result.entries : [];
-      repoStatus.textContent = `${repoEntries.length} items · ${allowedPaths.length} allowed file${allowedPaths.length === 1 ? '' : 's'} · ${result.repository || 'Private repository'}`;
+      repoStatus.textContent = `${repoEntries.length} items · ${result.repository || 'Private repository'}`;
       drawRepository();
     } catch (error) {
       if (requestId !== repoRequest || !repoPanel.isConnected) return;
@@ -580,33 +627,71 @@ export async function renderFiles(container, { user } = {}) {
     }
   };
 
-  const changeAllowedPath = async (filePath, allow) => {
-    if (!firebaseApi || !user) return;
-    const next = allow ? [...allowedPaths, filePath] : allowedPaths.filter((path) => path !== filePath);
+  const openLoadingTab = (filePath) => {
+    const tab = window.open('', '_blank');
+    if (!tab) {
+      toast('Allow pop-ups to open this private file in a new tab.');
+      return null;
+    }
+    const name = filePath.split('/').pop();
     try {
-      allowedPaths = await firebaseApi.savePrivateFilePaths(user.uid, next);
-      repoStatus.textContent = allow ? `Added ${filePath} to the Firebase allowlist.` : `Removed ${filePath} from the Firebase allowlist.`;
-      drawRepository();
+      tab.document.title = `Opening ${name}…`;
+      tab.document.body.textContent = 'Loading private file…';
+      tab.opener = null;
+    } catch {
+      // The tab can still be navigated even if its initial document is not available.
+    }
+    return tab;
+  };
+
+  const showPrivateFileInTab = (tab, filePath, blob, text, kind) => {
+    const sourceUrl = URL.createObjectURL(blob);
+    const html = privateViewerDocument(filePath, blob, text, kind, sourceUrl);
+    const viewerUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    try {
+      tab.location.replace(viewerUrl);
+      setTimeout(() => URL.revokeObjectURL(viewerUrl), 60000);
+    } catch {
+      URL.revokeObjectURL(sourceUrl);
+      URL.revokeObjectURL(viewerUrl);
+    }
+  };
+
+  const openRepositoryFileInNewTab = async (filePath) => {
+    const tab = openLoadingTab(filePath);
+    if (!tab) return;
+    try {
+      const token = await user.getIdToken();
+      const blob = await loadPrivateData(filePath, token);
+      const text = await readPrivateText(filePath, blob);
+      let kind = privateFileKind(filePath, blob.type);
+      if (text !== null && kind === 'binary') kind = 'text';
+      showPrivateFileInTab(tab, filePath, blob, text, kind);
     } catch (error) {
-      repoStatus.textContent = `Could not update Firebase allowlist. ${error.message || ''}`;
+      try {
+        tab.document.title = 'Could not open file — My Dock';
+        tab.document.body.textContent = `Could not open ${filePath}. ${error.message || 'Check Firebase sign-in and repository access.'}`;
+      } catch {
+        /* The user may have closed the tab while the file was loading. */
+      }
     }
   };
 
   const openRepositoryPreview = async (filePath) => {
-    const kind = privateFileKind(filePath);
     const name = filePath.split('/').pop();
     const content = modal(
       name,
-      `<div class="row between gap"><div class="segmented" role="group" aria-label="File display mode"><button class="btn small active" type="button" data-repo-preview-mode="preview" aria-pressed="true">${icon('eye', 16)} Preview</button><button class="btn small" type="button" data-repo-preview-mode="code" aria-pressed="false">${icon('code', 16)} Code</button></div><div class="row gap"><button class="btn small" type="button" data-repo-open-tab disabled>${icon('external', 16)} Open in new tab</button><button class="btn ghost small" type="button" data-repo-download disabled>${icon('download', 16)} Download</button></div></div><p class="muted" data-repo-detail></p><div class="file-preview" data-repo-preview-content role="region" aria-label="File preview"><p class="muted">Loading from the private repository…</p></div>`,
+      `<div class="row between gap"><p class="muted" data-repo-detail></p><div class="row gap"><button class="btn small" type="button" data-repo-open-tab disabled>${icon('external', 16)} Open in new tab</button><button class="btn ghost small" type="button" data-repo-download disabled>${icon('download', 16)} Download</button></div></div><div class="file-preview" data-repo-preview-content role="region" aria-label="File preview"><p class="muted">Loading from the private repository…</p></div>`,
       { wide: true },
     );
-    content.querySelector('[data-repo-detail]').textContent = `${filePath} · 2 MB maximum`;
+    content.querySelector('[data-repo-detail]').textContent = filePath;
     const body = content.querySelector('[data-repo-preview-content]');
     const openTabButton = content.querySelector('[data-repo-open-tab]');
     const downloadButton = content.querySelector('[data-repo-download]');
     const urls = new Set();
     let blob = null;
     let text = null;
+    let kind = 'binary';
     let mode = 'preview';
     let disposed = false;
     const revokeUrls = () => {
@@ -636,32 +721,38 @@ export async function renderFiles(container, { user } = {}) {
       if (disposed || !blob) return;
       revokeUrls();
       body.replaceChildren();
-      content.querySelectorAll('[data-repo-preview-mode]').forEach((button) => {
-        const selected = button.dataset.repoPreviewMode === mode;
-        button.classList.toggle('active', selected);
-        button.setAttribute('aria-pressed', String(selected));
-      });
-      if (mode === 'code') {
-        if (text === null) return message('This binary file has no code view.');
+      if (text !== null) {
+        const controls = document.createElement('div');
+        controls.className = 'segmented';
+        controls.setAttribute('role', 'group');
+        controls.setAttribute('aria-label', 'File display mode');
+        controls.innerHTML = `<button class="btn small ${mode === 'preview' ? 'active' : ''}" type="button" data-repo-preview-mode="preview" aria-pressed="${mode === 'preview'}">${icon('eye', 16)} Preview</button><button class="btn small ${mode === 'code' ? 'active' : ''}" type="button" data-repo-preview-mode="code" aria-pressed="${mode === 'code'}">${icon('code', 16)} Code</button>`;
+        body.append(controls);
+      }
+      const viewer = document.createElement('div');
+      viewer.className = 'file-preview-content';
+      body.append(viewer);
+
+      if (mode === 'code' && text !== null) {
         const pre = document.createElement('pre');
         pre.className = 'code-view';
         pre.textContent = displayPrivateData(filePath, text);
-        body.append(pre);
-      } else if (kind === 'html') {
+        viewer.append(pre);
+      } else if (kind === 'html' && text !== null) {
         const frame = document.createElement('iframe');
         frame.title = `${name} — sandboxed HTML preview`;
         frame.setAttribute('sandbox', 'allow-scripts');
         frame.referrerPolicy = 'no-referrer';
-        frame.srcdoc = text || '';
+        frame.srcdoc = text;
         frame.style.cssText = 'width:100%;min-height:420px;border:0;background:#fff;';
-        body.append(frame);
+        viewer.append(frame);
       } else if (kind === 'image') {
         const image = document.createElement('img');
         image.alt = name;
         image.style.cssText = 'display:block;max-width:100%;max-height:65vh;margin:auto;object-fit:contain;';
         image.src = createPreviewUrl(blob);
         image.onerror = () => message('This image format cannot be previewed by your browser.');
-        body.append(image);
+        viewer.append(image);
       } else if (kind === 'pdf') {
         const object = document.createElement('object');
         object.type = 'application/pdf';
@@ -669,66 +760,65 @@ export async function renderFiles(container, { user } = {}) {
         object.style.cssText = 'width:100%;height:65vh;min-height:360px;';
         object.setAttribute('aria-label', `${name} — PDF preview`);
         const fallback = document.createElement('p');
-        fallback.textContent = 'Your browser cannot show this PDF here. Use Open in new tab or Download.';
+        fallback.textContent = 'Your browser cannot render this PDF inline. Use Open in new tab or Download.';
         object.append(fallback);
-        body.append(object);
+        viewer.append(object);
       } else if (kind === 'markdown' && text !== null) {
         const article = document.createElement('article');
         article.className = 'markdown';
         article.innerHTML = markdown(text);
-        body.append(article);
+        viewer.append(article);
+      } else if (kind === 'audio' || kind === 'video') {
+        const media = document.createElement(kind);
+        media.controls = true;
+        media.preload = 'metadata';
+        if (kind === 'video') media.style.cssText = 'display:block;max-width:100%;max-height:65vh;margin:auto;';
+        else media.style.cssText = 'width:100%;';
+        media.src = createPreviewUrl(blob);
+        viewer.append(media);
       } else if (text !== null) {
         const pre = document.createElement('pre');
         pre.className = 'code-view';
-        pre.textContent = text;
-        body.append(pre);
-      } else message('This file cannot be previewed in the browser.');
+        pre.textContent = displayPrivateData(filePath, text);
+        viewer.append(pre);
+      } else {
+        const card = document.createElement('div');
+        card.className = 'empty-state';
+        const title = document.createElement('h3');
+        title.textContent = name;
+        const detail = document.createElement('p');
+        detail.className = 'muted';
+        detail.textContent = `${blob.type || 'Unknown binary format'} · ${formatSize(blob.size)}. This format has no built-in browser renderer; use Download to open it in an app.`;
+        card.append(title, detail);
+        viewer.append(card);
+      }
     };
-    content.querySelectorAll('[data-repo-preview-mode]').forEach((button) =>
-      button.addEventListener('click', () => {
-        mode = button.dataset.repoPreviewMode;
-        drawPreview();
-      }),
-    );
+    body.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-repo-preview-mode]');
+      if (!button) return;
+      mode = button.dataset.repoPreviewMode;
+      drawPreview();
+    });
     downloadButton.addEventListener('click', () => blob && downloadBlob(blob, name));
     openTabButton.addEventListener('click', () => {
       if (!blob) return;
-      let tabBlob = blob;
-      let innerUrl = '';
-      if (kind === 'html') {
-        const safeSource = text || '';
-        tabBlob = new Blob([`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHTML(name)}</title><style>html,body{margin:0;height:100%;}iframe{display:block;border:0;width:100%;height:100%;}</style><iframe title="Sandboxed document" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHTML(safeSource)}"></iframe></html>`], { type: 'text/html' });
-      } else if (kind === 'image') {
-        innerUrl = URL.createObjectURL(blob);
-        tabBlob = new Blob([`<!doctype html><html lang="en"><meta charset="utf-8"><title>${escapeHTML(name)}</title><style>body{margin:0;display:grid;min-height:100vh;place-items:center;background:#f8f7f3;}img{max-width:100%;max-height:100vh;}</style><img alt="${escapeHTML(name)}" src="${escapeHTML(innerUrl)}"></html>`], { type: 'text/html' });
-      }
-      const url = URL.createObjectURL(tabBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => {
-        URL.revokeObjectURL(url);
-        if (innerUrl) URL.revokeObjectURL(innerUrl);
-      }, 120000);
+      const tab = openLoadingTab(filePath);
+      if (tab) showPrivateFileInTab(tab, filePath, blob, text, kind);
     });
     try {
       const token = await user.getIdToken();
       blob = await loadPrivateData(filePath, token);
       if (disposed) return;
-      if (blob.size <= MAX_PREVIEW && (PRIVATE_TEXT_EXTENSIONS.test(filePath) || kind === 'image' && filePath.toLowerCase().endsWith('.svg')))
-        text = await blob.text();
+      text = await readPrivateText(filePath, blob);
+      kind = privateFileKind(filePath, blob.type);
+      if (text !== null && kind === 'binary') kind = 'text';
       if (disposed) return;
       downloadButton.disabled = false;
       openTabButton.disabled = false;
-      content.querySelectorAll('[data-repo-preview-mode]').forEach((button) => (button.disabled = text === null));
       content.querySelector('[data-repo-detail]').textContent = `${filePath} · ${formatSize(blob.size)}`;
       drawPreview();
     } catch (error) {
-      if (!disposed) message(`Could not load this file. ${error.message || 'Check the Firebase allowlist and Worker settings.'}`);
+      if (!disposed) message(`Could not load this file. ${error.message || 'Check Firebase sign-in and GitHub repository access.'}`);
     }
   };
 
@@ -744,15 +834,10 @@ export async function renderFiles(container, { user } = {}) {
     } else if (target.dataset.repoLayout) {
       repoLayout = target.dataset.repoLayout;
       drawRepository();
-    } else if (target.hasAttribute('data-repo-access')) {
-      const filePath = target.dataset.repoAccess;
-      await changeAllowedPath(filePath, !allowedPaths.includes(filePath));
-    } else if (target.hasAttribute('data-repo-revoke')) {
-      await changeAllowedPath(target.dataset.repoRevoke, false);
+    } else if (target.hasAttribute('data-repo-open-file')) {
+      await openRepositoryFileInNewTab(target.dataset.repoOpenFile);
     } else if (target.hasAttribute('data-repo-preview')) {
-      const filePath = target.dataset.repoPreview;
-      if (allowedPaths.includes(filePath) && PRIVATE_FILE_EXTENSIONS.test(filePath))
-        await openRepositoryPreview(filePath);
+      await openRepositoryPreview(target.dataset.repoPreview);
     }
   };
   repoPanel.addEventListener('click', onRepositoryClick, { signal });
@@ -771,7 +856,7 @@ export async function renderFiles(container, { user } = {}) {
   devicePanel.querySelector('[data-folder-input]').addEventListener('change', (event) => handleSelectedFiles(event, true), { signal });
 
   activeContainer = container;
-  repoStatus.textContent = user ? 'Checking Firebase account…' : 'Sign in to Firebase to browse the private repository.';
+  repoStatus.textContent = user ? 'Firebase account verified. Loading private repository…' : 'Sign in to Firebase to browse the private repository.';
   try {
     records = await loadFiles();
     if (renderId === renderSequence && container.isConnected) paintBody(container);
@@ -781,17 +866,8 @@ export async function renderFiles(container, { user } = {}) {
   }
 
   if (user && renderId === renderSequence) {
-    try {
-      firebaseApi = await import('../script.js');
-      allowedPaths = await firebaseApi.getPrivateFilePaths(user.uid);
-      if (renderId !== renderSequence || !container.isConnected) return;
-      repoStatus.textContent = 'Firebase account verified. Loading repository root…';
-      drawRepository();
-      await loadRepositoryDirectory('');
-    } catch (error) {
-      if (renderId === renderSequence && container.isConnected)
-        repoStatus.textContent = `Firebase or Realtime Database could not be read. Publish database.rules.json and verify sign-in. ${error.message || ''}`;
-    }
+    drawRepository();
+    await loadRepositoryDirectory('');
   } else {
     drawRepository();
   }
@@ -834,7 +910,8 @@ async function handleClick(event) {
       records.filter((file) => file.path.startsWith(`${button.dataset.deleteFolder}/`)),
       true,
     );
-  else if (button.hasAttribute('data-files-retry')) await renderFiles(activeContainer);
+  else if (button.hasAttribute('data-files-retry'))
+    await renderFiles(activeContainer, { user: filesFirebaseUser });
 }
 
 async function refreshVisible() {
