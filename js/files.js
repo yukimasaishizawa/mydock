@@ -6,14 +6,12 @@ const CACHE_KEY = 'mydock:filetree';
 const MAX_FILE = 50 * 1024 * 1024;
 const MAX_TOTAL = 200 * 1024 * 1024;
 const MAX_COUNT = 2000;
-const MAX_PREVIEW = 2 * 1024 * 1024;
 const MIME_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 let dbPromise;
 let currentPath = '';
 let search = '';
 let layout = 'grid';
 let activeContainer = null;
-let filesFirebaseUser = null;
 let renderSequence = 0;
 let records = [];
 let busy = false;
@@ -364,8 +362,6 @@ const PRIVATE_IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
 const PRIVATE_AUDIO_EXTENSIONS = /\.(aac|flac|m4a|mid|midi|mp3|oga|ogg|opus|wav)$/i;
 const PRIVATE_VIDEO_EXTENSIONS = /\.(avi|m4v|mkv|mov|mp4|mpeg|mpg|ogv|webm)$/i;
 const PRIVATE_API_BASE = 'https://mydock.yukimasaishizawa.workers.dev';
-let filesMode = 'repository';
-
 function privateApiUrl(path) {
   return `${PRIVATE_API_BASE}${path}`;
 }
@@ -417,7 +413,6 @@ function displayPrivateData(filePath, body) {
 }
 
 async function readPrivateText(filePath, blob) {
-  if (blob.size > MAX_PREVIEW) return null;
   const mime = String(blob.type || '').toLowerCase();
   const declaredText =
     PRIVATE_TEXT_EXTENSIONS.test(filePath) ||
@@ -469,17 +464,12 @@ function privateViewerDocument(filePath, blob, text, kind, sourceUrl) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name} — My Dock</title><style>body{margin:0;padding:24px;background:#f8f7f3;color:#39392f;font:15px system-ui,sans-serif}header{display:flex;align-items:center;justify-content:space-between;gap:16px;max-width:1100px;margin:0 auto 16px}h1{margin:0;font-size:22px;overflow-wrap:anywhere}header p{margin:6px 0 0;color:#89877e;font-size:13px}.download,.modebar button{border:1px solid #e9e7df;border-radius:10px;background:#fffefb;color:#39392f;padding:9px 13px;text-decoration:none;cursor:pointer}.modebar{display:flex;gap:6px;max-width:1100px;margin:0 auto 10px}.modebar [aria-pressed=true]{background:#f8e6dc;border-color:#bf7155}.pane{box-sizing:border-box;max-width:1100px;margin:0 auto;padding:18px;border:1px solid #e9e7df;border-radius:16px;background:#fffefb;overflow:auto}.pane[hidden]{display:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px ui-monospace,monospace}iframe{display:block;width:100%;height:70vh;min-height:400px;border:0;background:#fff}img,video{display:block;max-width:100%;max-height:75vh;margin:auto}audio{width:100%}.markdown{line-height:1.65}.binary{padding:24px;text-align:center;color:#89877e}.binary h2{color:#39392f;overflow-wrap:anywhere}@media(max-width:600px){body{padding:12px}header{align-items:flex-start}.pane{padding:12px}}</style></head><body><header><div><h1>${name}</h1><p>${mime} · ${escapeHTML(formatSize(blob.size))}</p></div><a class="download" href="${source}" download="${name}">Download</a></header>${codeMode}${toggleScript}</body></html>`;
 }
 
-/** Render the private GitHub repository browser plus the existing device file library. */
+/** Render the Firebase-authenticated private GitHub repository browser. */
 export async function renderFiles(container, { user } = {}) {
   const renderId = ++renderSequence;
-  filesFirebaseUser = user || null;
   container.innerHTML = `
     <section class="page-head">
-      <div><p class="eyebrow">YOUR FILES</p><h1>Files</h1><p class="muted">Browse your private repository or files stored in this browser.</p></div>
-      <div class="segmented" role="tablist" aria-label="File location">
-        <button class="${filesMode === 'repository' ? 'active' : ''}" type="button" data-files-mode="repository" role="tab" aria-selected="${filesMode === 'repository'}">Private repository</button>
-        <button class="${filesMode === 'device' ? 'active' : ''}" type="button" data-files-mode="device" role="tab" aria-selected="${filesMode === 'device'}">On this device</button>
-      </div>
+      <div><p class="eyebrow">YOUR FILES</p><h1>Files</h1><p class="muted">Browse your private repository.</p></div>
     </section>
     <section data-files-repository>
       <section class="card">
@@ -495,22 +485,10 @@ export async function renderFiles(container, { user } = {}) {
         <p class="muted small-text" style="margin:15px 0 0">Browse and open files directly. Select a filename to open it in a new tab, or choose Preview to view it here. Access is limited to your authenticated Firebase account.</p>
       </section>
     </section>
-    <section data-files-device hidden>
-      <section class="card">
-        <div class="file-toolbar">
-          <div class="row"><button class="btn" type="button" data-import-files>${icon('upload', 15)} Import files</button><button class="btn" type="button" data-import-folder>${icon('folder', 15)} Import folder</button><input type="file" data-file-input multiple hidden><input type="file" data-folder-input webkitdirectory directory multiple hidden></div>
-          <div class="row"><input type="search" data-files-search placeholder="Search this browser…" aria-label="Search local files"><button class="btn ghost small active" type="button" data-layout="grid" aria-label="Grid view">${icon('grid', 16)}</button><button class="btn ghost small" type="button" data-layout="list" aria-label="List view">${icon('list', 16)}</button></div>
-        </div>
-        <nav class="breadcrumbs" data-files-breadcrumbs aria-label="Local file location"></nav>
-        <div class="file-layout"><aside class="file-sidebar" data-files-sidebar aria-label="Local file folders"></aside><div data-files-results></div></div>
-        <p data-files-count></p><p data-files-status role="status" aria-live="polite"></p>
-      </section>
-    </section>`;
+    `;
 
   const signal = replaceListener(container);
   const repoPanel = container.querySelector('[data-files-repository]');
-  const devicePanel = container.querySelector('[data-files-device]');
-  const modeButtons = [...container.querySelectorAll('[data-files-mode]')];
   const repoStatus = container.querySelector('[data-repo-status]');
   const repoResults = container.querySelector('[data-repo-results]');
   const repoSidebar = container.querySelector('[data-repo-sidebar]');
@@ -522,22 +500,6 @@ export async function renderFiles(container, { user } = {}) {
   let repoRequest = 0;
   const isHiddenRepositoryEntry = (entry) =>
     !repoPath && entry.type === 'file' && entry.path === '.gitignore';
-
-  const setMode = (mode) => {
-    filesMode = mode;
-    repoPanel.hidden = mode !== 'repository';
-    devicePanel.hidden = mode !== 'device';
-    modeButtons.forEach((button) => {
-      const selected = button.dataset.filesMode === mode;
-      button.classList.toggle('active', selected);
-      button.setAttribute('aria-selected', String(selected));
-    });
-  };
-  modeButtons.forEach((button) =>
-    button.addEventListener('click', () => setMode(button.dataset.filesMode), { signal }),
-  );
-  if (!user && filesMode === 'repository') filesMode = 'device';
-  setMode(filesMode);
 
   const repoCrumbs = () => {
     const crumbs = [`<button class="btn ghost small" type="button" data-repo-open="">database</button>`];
@@ -849,26 +811,8 @@ export async function renderFiles(container, { user } = {}) {
     repoSearch = event.target.value;
     drawRepository();
   }, { signal });
-  devicePanel.addEventListener('click', handleClick, { signal });
-  devicePanel.addEventListener('input', (event) => {
-    if (event.target.matches('[data-files-search]')) {
-      search = event.target.value;
-      paintBody(container);
-    }
-  }, { signal });
-  devicePanel.querySelector('[data-file-input]').addEventListener('change', (event) => handleSelectedFiles(event, false), { signal });
-  devicePanel.querySelector('[data-folder-input]').addEventListener('change', (event) => handleSelectedFiles(event, true), { signal });
 
-  activeContainer = container;
   repoStatus.textContent = user ? 'Firebase account verified. Loading private repository…' : 'Sign in to Firebase to browse the private repository.';
-  try {
-    records = await loadFiles();
-    if (renderId === renderSequence && container.isConnected) paintBody(container);
-  } catch (error) {
-    if (renderId === renderSequence && container.isConnected)
-      container.querySelector('[data-files-results]').innerHTML = `<div class="empty-state">${icon('info', 30)}<h3>Local file storage unavailable</h3><p>${escapeHTML(error.message || 'This browser could not open IndexedDB.')}</p></div>`;
-  }
-
   if (user && renderId === renderSequence) {
     drawRepository();
     await loadRepositoryDirectory('');
@@ -883,39 +827,6 @@ function replaceListener(container) {
   const controller = new AbortController();
   listeners.set(container, controller);
   return controller.signal;
-}
-
-async function handleClick(event) {
-  const button = event.target.closest('button');
-  if (!button || !event.currentTarget.contains(button)) return;
-  if (button.hasAttribute('data-folder')) {
-    currentPath = button.dataset.folder;
-    search = '';
-    const input = activeContainer?.querySelector('[data-files-search]');
-    if (input) input.value = '';
-    paintBody();
-  } else if (button.dataset.layout) {
-    layout = button.dataset.layout;
-    paintBody();
-  } else if (button.hasAttribute('data-import-files'))
-    activeContainer.querySelector('[data-file-input]').click();
-  else if (button.hasAttribute('data-import-folder'))
-    activeContainer.querySelector('[data-folder-input]').click();
-  else if (button.dataset.preview) {
-    const file = records.find((item) => item.id === button.dataset.preview);
-    if (file) openPreview(file);
-  } else if (button.dataset.delete)
-    await deletePaths(
-      records.filter((file) => file.id === button.dataset.delete),
-      false,
-    );
-  else if (button.hasAttribute('data-delete-folder'))
-    await deletePaths(
-      records.filter((file) => file.path.startsWith(`${button.dataset.deleteFolder}/`)),
-      true,
-    );
-  else if (button.hasAttribute('data-files-retry'))
-    await renderFiles(activeContainer, { user: filesFirebaseUser });
 }
 
 async function refreshVisible() {
@@ -1057,7 +968,7 @@ function openPreview(file) {
     if (mode === 'code') {
       if (text === null) {
         showMessage(
-          'Code view is available for HTML, Markdown, SVG, and text files up to 2 MB. Download this file to inspect it.',
+          'Code view is unavailable for this file. Download it to inspect it.',
         );
         return;
       }
@@ -1071,7 +982,7 @@ function openPreview(file) {
     }
     if (kind === 'html') {
       if (text === null) {
-        showMessage('This HTML file is too large to preview. Download it to view locally.');
+        showMessage('This HTML file cannot be previewed in the current browser. Download it to open it.');
         return;
       }
       const frame = document.createElement('iframe');
@@ -1179,9 +1090,8 @@ function openPreview(file) {
   (async () => {
     try {
       if (
-        file.size <= MAX_PREVIEW &&
-        (['html', 'markdown', 'text'].includes(kind) ||
-          mimeFor(file.name, file.type) === 'image/svg+xml')
+        ['html', 'markdown', 'text'].includes(kind) ||
+        mimeFor(file.name, file.type) === 'image/svg+xml'
       )
         text = await file.blob.text();
       if (disposed) return;
