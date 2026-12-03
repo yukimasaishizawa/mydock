@@ -520,6 +520,8 @@ export async function renderFiles(container, { user } = {}) {
   let repoSearch = '';
   let repoLayout = 'grid';
   let repoRequest = 0;
+  const isHiddenRepositoryEntry = (entry) =>
+    !repoPath && entry.type === 'file' && entry.path === '.gitignore';
 
   const setMode = (mode) => {
     filesMode = mode;
@@ -552,11 +554,12 @@ export async function renderFiles(container, { user } = {}) {
     repoCrumbs();
     const folders = repoEntries.filter((entry) => entry.type === 'dir');
     const entries = repoEntries.filter((entry) => {
+      if (isHiddenRepositoryEntry(entry)) return false;
       if (!repoSearch.trim()) return true;
       const query = repoSearch.trim().toLocaleLowerCase();
       return entry.name.toLocaleLowerCase().includes(query) || entry.path.toLocaleLowerCase().includes(query);
     });
-    repoSidebar.innerHTML = `<button class="btn ghost ${!repoPath ? 'active' : ''}" type="button" data-repo-open="">${icon('folder', 17)} Repository root</button>${folders.map((entry) => `<button class="btn ghost" type="button" data-repo-open="${escapeHTML(entry.path)}">${icon('folder', 16)} ${escapeHTML(entry.name)}</button>`).join('')}<div class="divider"></div><div class="section-title">PRIVATE ACCESS</div><p class="muted">${user ? 'Authenticated with Firebase. Files open without per-file approval.' : 'Sign in with your Firebase account to browse.'}</p>`;
+    repoSidebar.innerHTML = `<button class="btn ghost ${!repoPath ? 'active' : ''}" type="button" data-repo-open="">${icon('folder', 17)} Repository root</button>${folders.map((entry) => `<button class="btn ghost" style="padding-left:22px" type="button" data-repo-open="${escapeHTML(entry.path)}">${icon('folder', 16)} ${escapeHTML(entry.name)}</button>`).join('')}<div class="divider"></div><div class="section-title">PRIVATE ACCESS</div><p class="muted">${user ? 'Authenticated with Firebase. Files open without per-file approval.' : 'Sign in with your Firebase account to browse.'}</p>`;
     container.querySelectorAll('[data-repo-layout]').forEach((button) => {
       const selected = button.dataset.repoLayout === repoLayout;
       button.classList.toggle('active', selected);
@@ -617,7 +620,8 @@ export async function renderFiles(container, { user } = {}) {
       const result = JSON.parse(body);
       if (requestId !== repoRequest || !repoPanel.isConnected) return;
       repoEntries = Array.isArray(result.entries) ? result.entries : [];
-      repoStatus.textContent = `${repoEntries.length} items · ${result.repository || 'Private repository'}`;
+      const visibleCount = repoEntries.filter((entry) => !isHiddenRepositoryEntry(entry)).length;
+      repoStatus.textContent = `${visibleCount} items · ${result.repository || 'Private repository'}`;
       drawRepository();
     } catch (error) {
       if (requestId !== repoRequest || !repoPanel.isConnected) return;
