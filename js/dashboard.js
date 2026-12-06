@@ -10,10 +10,7 @@ import {
 import { icon, escapeHTML, toast } from './ui.js';
 import { openTask, toggleTimer, completeTask, showCompletedTasks } from './tasks.js';
 let balancesVisible = false;
-let weather;
-try {
-  weather = JSON.parse(localStorage.getItem('mydock:weather') || 'null');
-} catch {}
+let weather = null;
 let weatherLoading = false;
 let weatherError = false;
 export const relockBalances = () => {
@@ -65,7 +62,7 @@ function weatherHTML() {
                   : 'Thunderstorms';
   const name = code === 0 ? 'sun' : code <= 48 ? 'cloud' : 'rain';
   const stale = Date.now() - weather.fetchedAt > 3600000;
-  return `<span class="weather-icon">${icon(name, 34)}</span><div><span class="weather-temp">${Math.round(w.temperature_2m)}°</span><p>${condition}</p></div><div class="weather-location"><b class="small-text">Sagamihara</b><p>${weather.daily.precipitation_probability_max[0]}% chance of rain</p><p>${weatherError ? 'Refresh failed · saved forecast' : stale ? 'Last saved forecast' : 'Open-Meteo'} · ${new Date(weather.fetchedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}</p>${weatherError ? '<p><button class="text-link" data-weather-refresh>Retry forecast</button></p>' : ''}</div>`;
+  return `<span class="weather-icon">${icon(name, 34)}</span><div><span class="weather-temp">${Math.round(w.temperature_2m)}°</span><p>${condition}</p></div><div class="weather-location"><b class="small-text">Sagamihara</b><p>${weather.daily.precipitation_probability_max[0]}% chance of rain</p><p>${weatherError ? 'Refresh failed' : stale ? 'Earlier today' : 'Open-Meteo'} · ${new Date(weather.fetchedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}</p>${weatherError ? '<p><button class="text-link" data-weather-refresh>Retry forecast</button></p>' : ''}</div>`;
 }
 export async function loadWeather(force = false) {
   if (weatherLoading || (!force && weather && Date.now() - weather.fetchedAt < 1800000)) return;
@@ -85,11 +82,10 @@ export async function loadWeather(force = false) {
     weatherError = false;
     weather = { ...data, fetchedAt: Date.now() };
     try {
-      localStorage.setItem('mydock:weather', JSON.stringify(weather));
     } catch {}
   } catch {
     weatherError = true;
-    if (force) toast('Could not reach Open-Meteo. Your local workspace still works.');
+    if (force) toast('Could not reach Open-Meteo.');
   } finally {
     weatherLoading = false;
     const el = document.getElementById('weather');
@@ -269,7 +265,7 @@ export function renderDashboard(container) {
         )
         .join('') || '<p class="muted small-text">No upcoming shifts. Plan one in Work time.</p>'
     }</section></div>
-    <footer class="dashboard-footer"><span>${icon('shield', 11)} Saved on this device. A space that stays yours.</span><span>${s.demo ? 'Sample workspace · edit it or start fresh in Settings' : 'Your personal workspace'} · My Dock</span></footer>`;
+    <footer class="dashboard-footer"><span>${icon('shield', 11)} Your workspace is saved to Firebase.</span><span>${s.demo ? 'Sample workspace · edit it or start fresh in Settings' : 'Your personal workspace'} · My Dock</span></footer>`;
   container
     .querySelectorAll('[data-goto]')
     .forEach((b) => (b.onclick = () => navigate(b.dataset.goto)));

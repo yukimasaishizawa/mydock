@@ -5,9 +5,7 @@ const TAGS = ['Work', 'Study', 'Hobby'];
 const filters = { tag: 'All', query: '', completedOpen: false };
 const viewBindings = new WeakMap();
 let activeDetail = null;
-let draftWarningShown = false;
 const esc = (value) => escapeHTML(String(value ?? ''));
-const draftKey = (id) => `mydock:draft:${id}`;
 const findTask = (id) => getState().tasks.find((task) => task.id === id);
 
 function localDate(value) {
@@ -85,21 +83,6 @@ function changeTask(id, mutator) {
   }
   if (!found) toast('This task is no longer available.');
   return found;
-}
-
-function draftStorage(operation, id, value) {
-  try {
-    if (operation === 'read') return localStorage.getItem(draftKey(id));
-    if (operation === 'write') localStorage.setItem(draftKey(id), value);
-    if (operation === 'remove') localStorage.removeItem(draftKey(id));
-    return true;
-  } catch (error) {
-    if (!draftWarningShown) {
-      draftWarningShown = true;
-      toast('Local note drafts are unavailable. Use Apply to save your notes.');
-    }
-    return operation === 'read' ? null : false;
-  }
 }
 
 /** Timestamp-based timers continue across navigation, reloads, and closed tabs. */
@@ -480,11 +463,9 @@ function noteStatus(detail, task, applied = false) {
   const dirty = input.value !== (task.notes || '');
   const status = detail.root.querySelector('[data-note-status]');
   status.textContent = dirty
-    ? detail.draftSaved
-      ? 'Draft saved on this device · Apply to commit your notes.'
-      : 'Unapplied changes · Use Apply to save your notes.'
+    ? 'Unsaved changes · Apply to save your notes to Firebase.'
     : applied
-      ? 'Notes applied and saved.'
+      ? 'Notes saved to Firebase.'
       : 'Notes are up to date.';
   detail.root.querySelector('[data-detail-action="apply-notes"]').disabled = !dirty;
 }
@@ -533,8 +514,7 @@ export function openTask(id) {
     return;
   }
   if (activeDetail) activeDetail.abort.abort();
-  const savedDraft = draftStorage('read', id);
-  const notes = savedDraft === null ? task.notes || '' : savedDraft;
+  const notes = task.notes || '';
   const suffix = esc(uid());
   const content = modal(
     'Task details',
@@ -547,7 +527,7 @@ export function openTask(id) {
       <label class="muted" for="note-editor-${suffix}">Markdown notes · headings, lists, links, and code</label><textarea class="note-input" id="note-editor-${suffix}" data-note-input rows="13" aria-labelledby="notes-heading-${suffix}" placeholder="A little context, a plan, or a useful link…">${esc(notes)}</textarea><div class="markdown note-preview" id="note-preview-${suffix}" data-note-preview role="tabpanel" aria-labelledby="note-preview-tab-${suffix}" hidden></div><div class="row between gap"><span class="muted" data-note-status role="status"></span><button class="btn primary small" type="button" data-detail-action="apply-notes">${icon('check', 16)} Apply</button></div></section>
       <section aria-labelledby="log-heading-${suffix}"><div class="section-title"><h3 id="log-heading-${suffix}">Task log</h3></div><form data-log-form><div class="field"><label for="log-input-${suffix}">Add a timestamped update</label><textarea id="log-input-${suffix}" name="text" rows="3" required placeholder="What changed? What’s next?"></textarea></div><button type="submit" class="btn small">${icon('plus', 16)} Add log</button></form><div data-detail-logs>${logsHTML(task)}</div></section>
     </div><div class="divider"></div><details class="task-history"><summary class="section-title">${icon('clock', 17)} Activity history <span class="muted">Start, pause, completion, and edits</span></summary><div data-detail-history>${historyHTML(task)}</div></details>
-    <div class="divider"></div><div class="row between"><span class="muted">Stored locally on this device.</span><button type="button" class="btn danger small" data-detail-action="ask-delete">${icon('trash', 16)} Delete task</button></div><div class="card" data-delete-confirm hidden role="alert"><p>Delete this task permanently? Its timer, notes, logs, history, and local note draft will be removed.</p><div class="row gap"><button type="button" class="btn danger" data-detail-action="confirm-delete">Delete permanently</button><button type="button" class="btn ghost" data-detail-action="cancel-delete">Keep task</button></div></div>
+    <div class="divider"></div><div class="row between"><span class="muted">Stored in your Firebase workspace.</span><button type="button" class="btn danger small" data-detail-action="ask-delete">${icon('trash', 16)} Delete task</button></div><div class="card" data-delete-confirm hidden role="alert"><p>Delete this task permanently? Its timer, notes, logs, and history will be removed from Firebase.</p><div class="row gap"><button type="button" class="btn danger" data-detail-action="confirm-delete">Delete permanently</button><button type="button" class="btn ghost" data-detail-action="cancel-delete">Keep task</button></div></div>
   </div>`,
     { wide: true },
   );
@@ -557,7 +537,6 @@ export function openTask(id) {
     root,
     abort: new AbortController(),
     preview: false,
-    draftSaved: savedDraft !== null,
   };
   activeDetail = detail;
   const options = { signal: detail.abort.signal };
@@ -567,7 +546,6 @@ export function openTask(id) {
     'input',
     (event) => {
       if (event.target.matches('[data-note-input]')) {
-        detail.draftSaved = draftStorage('write', id, event.target.value);
         const current = findTask(id);
         if (current) noteStatus(detail, current);
       }
@@ -631,8 +609,6 @@ export function openTask(id) {
             history(current, 'Notes applied');
           })
         ) {
-          const removed = draftStorage('remove', id);
-          detail.draftSaved = !removed;
           refreshActiveDetail(id);
           noteStatus(detail, findTask(id), true);
           if (detail.preview) switchNotes(detail, true);
@@ -663,13 +639,10 @@ export function openTask(id) {
           toast('The task could not be deleted. Please try again.');
           return;
         }
-        const removed = draftStorage('remove', id);
         detail.abort.abort();
         activeDetail = null;
         closeModal();
-        toast(
-          removed ? 'Task deleted.' : 'Task deleted. Its local note draft could not be removed.',
-        );
+        toast('Task deleted from Firebase.');
       }
     },
     options,

@@ -1,99 +1,28 @@
-import {
-  applyPendingChanges,
-  createPendingChanges,
-  movePendingChanges,
-  readPendingChanges,
-  savePendingChanges,
-} from './offline-queue.js';
-
-const KEY = 'mydock:state:v1';
-const ACTIVE_USER_KEY = 'mydock:active-user';
-const stateKey = () => {
-  const userId = sessionStorage.getItem(ACTIVE_USER_KEY);
-  return userId ? `${KEY}:user:${userId}` : KEY;
-};
-const FINANCE_READY_KEY = 'mydock:finance-cloud-ready:v1';
-const LAST_FIREBASE_USER_KEY = 'mydock:last-firebase-user:v1';
+let activeUserId = null;
+let workspaceReady = false;
 let financeCloudReady = false;
-export function isFinanceCloudReady() {
-  if (financeCloudReady) return true;
-  try {
-    const userId = sessionStorage.getItem(ACTIVE_USER_KEY);
-    return !!userId && localStorage.getItem(FINANCE_READY_KEY) === userId;
-  } catch {
-    return false;
-  }
-}
-export function setFinanceCloudReady(ready) {
-  try {
-    const userId = sessionStorage.getItem(ACTIVE_USER_KEY);
-    financeCloudReady = !!ready && !!userId;
-    if (financeCloudReady) localStorage.setItem(FINANCE_READY_KEY, userId);
-    else localStorage.removeItem(FINANCE_READY_KEY);
-  } catch {
-    financeCloudReady = false;
-    try {
-      localStorage.removeItem(FINANCE_READY_KEY);
-    } catch {}
-  }
-  window.dispatchEvent(
-    new CustomEvent('dock:finance-cloud-status', { detail: { ready: financeCloudReady } }),
-  );
+let memory = seed();
+
+function seed() {
+  return {
+    version: 1,
+    demo: false,
+    profile: { name: 'Friend', email: '' },
+    tasks: [],
+    focusId: null,
+    pinnedIds: [],
+    transactions: [],
+    accounts: [
+      { name: 'Bank', openingBalance: 0 },
+      { name: 'Cash', openingBalance: 0 },
+      { name: 'Savings', openingBalance: 0 },
+    ],
+    shifts: [],
+    hourlyRate: 0,
+  };
 }
 
-export function rememberedFirebaseUserId() {
-  try {
-    const userId = localStorage.getItem(LAST_FIREBASE_USER_KEY);
-    return /^[A-Za-z0-9_-]{1,128}$/.test(userId || '') ? userId : null;
-  } catch {
-    return null;
-  }
-}
-
-export function rememberFirebaseUserId(userId) {
-  try {
-    if (/^[A-Za-z0-9_-]{1,128}$/.test(userId || ''))
-      localStorage.setItem(LAST_FIREBASE_USER_KEY, userId);
-    else localStorage.removeItem(LAST_FIREBASE_USER_KEY);
-  } catch {
-    announceError('The last Firebase workspace could not be remembered for offline access.');
-  }
-}
-
-export function workspaceStorageKey() {
-  return stateKey();
-}
-
-export function selectWorkspace(userId = null) {
-  const previousUserId = sessionStorage.getItem(ACTIVE_USER_KEY);
-  const previousKey = stateKey();
-  const nextKey = userId ? `${KEY}:user:${userId}` : KEY;
-  if (userId && !localStorage.getItem(nextKey)) {
-    const anonymousData = previousUserId ? null : localStorage.getItem(previousKey);
-    localStorage.setItem(nextKey, anonymousData || JSON.stringify(seed()));
-    if (anonymousData && !previousUserId) localStorage.setItem(KEY, JSON.stringify(seed()));
-  }
-  if (userId && !previousUserId && previousKey !== nextKey) {
-    try {
-      movePendingChanges(previousKey, nextKey);
-    } catch {
-      announceError('Offline changes remain on this device but could not yet be attached to this Firebase account. Try signing in again online.');
-    }
-  }
-  if (userId) sessionStorage.setItem(ACTIVE_USER_KEY, userId);
-  else sessionStorage.removeItem(ACTIVE_USER_KEY);
-  try {
-    localStorage.removeItem(FINANCE_READY_KEY);
-  } catch {
-    /* The current workspace can still be used if the readiness flag is unavailable. */
-  }
-  financeCloudReady = false;
-  memory = undefined;
-  window.dispatchEvent(new CustomEvent('dock:change'));
-  window.dispatchEvent(new CustomEvent('dock:finance-cloud-status', { detail: { ready: false } }));
-  return getState();
-}
-
+export const emptyWorkspaceState = () => seed();
 export const uid = () => crypto.randomUUID();
 export function dateKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -115,28 +44,47 @@ export const money = (amount) =>
     currency: 'JPY',
     maximumFractionDigits: 0,
   }).format(amount);
-function seed() {
-  return {
-    version: 1,
-    demo: false,
-    profile: { name: 'Friend', email: '' },
-    tasks: [],
-    focusId: null,
-    pinnedIds: [],
-    transactions: [],
-    accounts: [
-      { name: 'Bank', openingBalance: 0 },
-      { name: 'Cash', openingBalance: 0 },
-      { name: 'Savings', openingBalance: 0 },
-    ],
-    shifts: [],
-    hourlyRate: 0,
-  };
-}
-let memory;
+
 function announceError(message) {
   window.dispatchEvent(new CustomEvent('dock:storage-error', { detail: message }));
 }
+function announceChange() {
+  window.dispatchEvent(new CustomEvent('dock:change'));
+}
+
+export function isWorkspaceReady() {
+  return workspaceReady && (activeUserId !== null || window.parent !== window);
+}
+
+export function setWorkspaceReady(ready) {
+  workspaceReady = Boolean(ready);
+  window.dispatchEvent(
+    new CustomEvent('dock:workspace-status', { detail: { ready: workspaceReady } }),
+  );
+}
+
+export function isFinanceCloudReady() {
+  return financeCloudReady;
+}
+
+export function setFinanceCloudReady(ready) {
+  financeCloudReady = Boolean(ready);
+  window.dispatchEvent(
+    new CustomEvent('dock:finance-cloud-status', { detail: { ready: financeCloudReady } }),
+  );
+}
+
+export function selectWorkspace(userId = null) {
+  activeUserId = userId;
+  workspaceReady = false;
+  financeCloudReady = false;
+  memory = seed();
+  setWorkspaceReady(false);
+  setFinanceCloudReady(false);
+  announceChange();
+  return getState();
+}
+
 export function pruneExpiredTransactions(state, now = new Date()) {
   if (!Array.isArray(state.transactions)) return false;
   const cutoff = new Date(now);
@@ -159,94 +107,57 @@ export function pruneExpiredTransactions(state, now = new Date()) {
   state.transactions = state.transactions.filter((transaction) => transaction.date >= cutoffKey);
   return true;
 }
-export function getState() {
-  try {
-    const key = stateKey();
-    const raw = localStorage.getItem(stateKey());
-    let data;
-    if (raw) {
-      data = JSON.parse(raw);
-      if (
-        data.version !== 1 ||
-        !Array.isArray(data.tasks) ||
-        !Array.isArray(data.transactions) ||
-        !Array.isArray(data.shifts)
-      )
-        throw new Error('Invalid saved data');
-      if (data.profile && typeof data.profile === 'object') {
-        const hadLocalPasscode = 'passwordHash' in data.profile || 'salt' in data.profile;
-        delete data.profile.passwordHash;
-        delete data.profile.salt;
-        if (hadLocalPasscode) {
-          try {
-            localStorage.setItem(stateKey(), JSON.stringify(data));
-          } catch {}
-        }
-      }
-    } else {
-      data = memory ? structuredClone(memory) : seed();
-    }
-    if (!Array.isArray(data.pinnedIds)) data.pinnedIds = data.focusId ? [data.focusId] : [];
-    data.pinnedIds = data.pinnedIds.filter((id) =>
-      data.tasks.some((task) => task.id === id && task.status !== 'Completed'),
-    );
-    data.focusId = data.pinnedIds[0] || null;
 
-    const original = JSON.stringify(data);
-    const pending = readPendingChanges(key);
-    if (pending) data = validateState(applyPendingChanges(data, pending));
-    const serialized = JSON.stringify(data);
-    if (!raw || serialized !== original) localStorage.setItem(key, serialized);
-    memory = data;
-    return data;
-  } catch (error) {
-    if (!memory) memory = seed();
-    announceError(
-      error?.message || 'Saved data or offline changes could not be read. Nothing was deleted.',
-    );
-    return structuredClone(memory);
-  }
+export function getState() {
+  return structuredClone(memory);
 }
-export function update(mutator, { preserveDemo = false, origin = 'local' } = {}) {
-  const before = structuredClone(getState());
-  const state = structuredClone(before);
-  mutator(state);
-  pruneExpiredTransactions(state);
-  if (!preserveDemo) state.demo = false;
-  let queued = false;
-  try {
-    const pending = origin === 'remote' ? null : createPendingChanges(before, state);
-    if (pending) {
-      savePendingChanges(stateKey(), pending);
-      queued = true;
-    }
-    localStorage.setItem(stateKey(), JSON.stringify(state));
-    memory = state;
-  } catch {
-    if (queued) {
-      memory = state;
-      announceError('Your change is safely queued on this device and will be restored when My Dock opens again.');
-    } else {
-      memory = before;
-      throw new Error(
-        'Your changes could not be saved. Storage may be full or blocked. Export a backup first.',
-      );
-    }
-  }
-  window.dispatchEvent(new CustomEvent('dock:change'));
-  if (window.parent !== window) {
+
+function notifyParent(state) {
+  if (window.parent === window) return;
+  const copy = structuredClone(state);
+  if (location.pathname.includes('/work_time_tracker/')) {
+    window.parent.postMessage(
+      { type: 'mydock:workspace-update', state: copy },
+      window.location.origin,
+    );
+  } else if (location.pathname.includes('/expense_manager/')) {
     window.parent.postMessage(
       {
         type: 'mydock:finance-update',
-        transactions: structuredClone(state.transactions),
-        accounts: structuredClone(state.accounts),
+        transactions: copy.transactions,
+        accounts: copy.accounts,
       },
       window.location.origin,
     );
   }
-  return state;
 }
-export function hydrateFinanceState(transactions, accounts) {
+
+export function update(mutator, { preserveDemo = false, origin = 'local' } = {}) {
+  if (origin !== 'remote' && !isWorkspaceReady()) {
+    throw new Error('Connect to your signed-in Firebase workspace before changing data.');
+  }
+  const state = getState();
+  mutator(state);
+  pruneExpiredTransactions(state);
+  if (!preserveDemo) state.demo = false;
+  const validated = validateState(state);
+  memory = validated;
+  announceChange();
+  notifyParent(validated);
+  return getState();
+}
+
+export function hydrateWorkspaceState(state, ready = false) {
+  memory = validateState(structuredClone(state));
+  workspaceReady = Boolean(ready);
+  announceChange();
+  window.dispatchEvent(
+    new CustomEvent('dock:workspace-status', { detail: { ready: workspaceReady } }),
+  );
+  return getState();
+}
+
+export function hydrateFinanceState(transactions, accounts, ready = false) {
   const state = validateState({
     ...getState(),
     transactions: structuredClone(transactions),
@@ -254,43 +165,41 @@ export function hydrateFinanceState(transactions, accounts) {
   });
   pruneExpiredTransactions(state);
   memory = state;
-  window.dispatchEvent(new CustomEvent('dock:change'));
-  return state;
+  workspaceReady = Boolean(ready);
+  announceChange();
+  window.dispatchEvent(
+    new CustomEvent('dock:workspace-status', { detail: { ready: workspaceReady } }),
+  );
+  return getState();
 }
+
 export function subscribe(callback) {
-  const handle = (e) => {
-    if (e.type === 'storage' && e.key !== stateKey() && e.key !== ACTIVE_USER_KEY) return;
-    callback(getState());
-  };
+  const handle = () => callback(getState());
   window.addEventListener('dock:change', handle);
-  window.addEventListener('storage', handle);
-  return () => {
-    window.removeEventListener('dock:change', handle);
-    window.removeEventListener('storage', handle);
-  };
+  return () => window.removeEventListener('dock:change', handle);
 }
+
 export function cleanup() {
   const now = Date.now();
   const cutoff = new Date();
   cutoff.setFullYear(cutoff.getFullYear() - 1);
-  update((s) => {
-    s.tasks = s.tasks.filter((t) => {
-      const expired =
-        t.status === 'Completed' && t.completedAt && now - t.completedAt >= 30 * 86400000;
-      if (expired) {
-        try {
-          localStorage.removeItem(`mydock:draft:${t.id}`);
-        } catch {}
-      }
-      return !expired;
-    });
-    s.pinnedIds = (Array.isArray(s.pinnedIds) ? s.pinnedIds : []).filter((id) =>
-      s.tasks.some((t) => t.id === id && t.status !== 'Completed'),
+  update((state) => {
+    state.tasks = state.tasks.filter(
+      (task) =>
+        !(
+          task.status === 'Completed' &&
+          task.completedAt &&
+          now - task.completedAt >= 30 * 86400000
+        ),
     );
-    s.focusId = s.pinnedIds[0] || null;
-    s.shifts = s.shifts.filter((shift) => shift.date >= dateKey(cutoff));
+    state.pinnedIds = (Array.isArray(state.pinnedIds) ? state.pinnedIds : []).filter((id) =>
+      state.tasks.some((task) => task.id === id && task.status !== 'Completed'),
+    );
+    state.focusId = state.pinnedIds[0] || null;
+    state.shifts = state.shifts.filter((shift) => shift.date >= dateKey(cutoff));
   }, { preserveDemo: true });
 }
+
 export function shiftHours(shift) {
   if (!/^\d\d:\d\d$/.test(shift.start) || !/^\d\d:\d\d$/.test(shift.end)) return 0;
   const [a, b] = shift.start.split(':').map(Number),
@@ -299,158 +208,175 @@ export function shiftHours(shift) {
   if (mins < 0) mins += 1440;
   return Math.max(0, mins - (Number(shift.breakMinutes) || 0)) / 60;
 }
+
 export function accountBalance(state, name) {
   return (
-    (state.accounts.find((a) => a.name === name)?.openingBalance || 0) +
+    (state.accounts.find((account) => account.name === name)?.openingBalance || 0) +
     state.transactions
-      .filter((t) => t.account === name)
-      .reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0)
+      .filter((transaction) => transaction.account === name)
+      .reduce(
+        (sum, transaction) =>
+          sum + (transaction.type === 'income' ? transaction.amount : -transaction.amount),
+        0,
+      )
   );
 }
+
 export function emptyWorkspace() {
-  update((s) => {
-    s.tasks = [];
-    s.focusId = null;
-    s.pinnedIds = [];
-    s.transactions = [];
-    s.shifts = [];
-    s.accounts.forEach((a) => (a.openingBalance = 0));
-    s.demo = false;
+  update((state) => {
+    state.tasks = [];
+    state.focusId = null;
+    state.pinnedIds = [];
+    state.transactions = [];
+    state.shifts = [];
+    state.accounts.forEach((account) => (account.openingBalance = 0));
+    state.demo = false;
   });
 }
-export function validateState(s) {
+
+export function validateState(state) {
   const bad = () => {
-    throw new Error('This is not a valid My Dock backup. Nothing has been replaced.');
+    throw new Error('This is not a valid My Dock workspace. No data was replaced.');
   };
   if (
-    !s ||
-    s.version !== 1 ||
-    typeof s.demo !== 'boolean' ||
-    !Array.isArray(s.tasks) ||
-    !Array.isArray(s.transactions) ||
-    !Array.isArray(s.shifts) ||
-    !Array.isArray(s.accounts) ||
-    !s.profile
+    !state ||
+    state.version !== 1 ||
+    typeof state.demo !== 'boolean' ||
+    !Array.isArray(state.tasks) ||
+    !Array.isArray(state.transactions) ||
+    !Array.isArray(state.shifts) ||
+    !Array.isArray(state.accounts) ||
+    !state.profile
   )
     bad();
-  if (typeof s.profile === 'object') {
-    delete s.profile.passwordHash;
-    delete s.profile.salt;
+  if (typeof state.profile === 'object') {
+    delete state.profile.passwordHash;
+    delete state.profile.salt;
   }
-  if (!Array.isArray(s.pinnedIds)) s.pinnedIds = s.focusId ? [s.focusId] : [];
-  const str = (v) => typeof v === 'string';
-  const num = (v) => Number.isFinite(v) && v >= 0;
-  const date = (v) => {
-    if (!str(v) || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-    const [y, m, d] = v.split('-').map(Number),
-      value = new Date(y, m - 1, d, 12);
+  if (!Array.isArray(state.pinnedIds))
+    state.pinnedIds = state.focusId ? [state.focusId] : [];
+  const str = (value) => typeof value === 'string';
+  const num = (value) => Number.isFinite(value) && value >= 0;
+  const date = (value) => {
+    if (!str(value) || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    const parsed = new Date(year, month - 1, day, 12);
     return (
-      y >= 100 && value.getFullYear() === y && value.getMonth() === m - 1 && value.getDate() === d
+      year >= 100 &&
+      parsed.getFullYear() === year &&
+      parsed.getMonth() === month - 1 &&
+      parsed.getDate() === day
     );
   };
-  const validId = (v) => str(v) && v.length > 0 && v.length <= 200 && !/[\u0000-\u001f]/.test(v);
+  const validId = (value) =>
+    str(value) && value.length > 0 && value.length <= 200 && !/[\u0000-\u001f]/.test(value);
   if (
-    !str(s.profile.name) ||
-    !s.profile.name.trim() ||
-    s.profile.name.length > 60 ||
-    !str(s.profile.email) ||
-    !num(s.hourlyRate) ||
-    s.hourlyRate > 1000000
+    !str(state.profile.name) ||
+    !state.profile.name.trim() ||
+    state.profile.name.length > 60 ||
+    !str(state.profile.email) ||
+    !num(state.hourlyRate) ||
+    state.hourlyRate > 1000000
   )
     bad();
-  for (const collection of [s.tasks, s.transactions, s.shifts])
+  for (const collection of [state.tasks, state.transactions, state.shifts])
     if (
-      collection.some((t) => !t || !validId(t.id)) ||
-      new Set(collection.map((t) => t.id)).size !== collection.length
+      collection.some((item) => !item || !validId(item.id)) ||
+      new Set(collection.map((item) => item.id)).size !== collection.length
     )
       bad();
-  for (const t of s.tasks) {
+  for (const task of state.tasks) {
     if (
-      !str(t.title) ||
-      !t.title.trim() ||
-      t.title.length > 200 ||
-      !['Work', 'Study', 'Hobby'].includes(t.tag) ||
-      !['Not started', 'In progress', 'Paused', 'Completed'].includes(t.status) ||
-      !num(t.elapsedMs) ||
-      !(t.due === '' || date(t.due)) ||
-      !Array.isArray(t.logs) ||
-      !Array.isArray(t.history) ||
-      !str(t.notes) ||
-      !(t.startedAt === null || num(t.startedAt)) ||
-      !(t.completedAt === null || num(t.completedAt)) ||
-      t.logs.some((l) => !l || !validId(l.id) || !str(l.text) || !num(l.at)) ||
-      t.history.some((h) => !h || !str(h.action) || !num(h.at)) ||
-      (t.workShiftId !== undefined && !validId(t.workShiftId))
+      !str(task.title) ||
+      !task.title.trim() ||
+      task.title.length > 200 ||
+      !['Work', 'Study', 'Hobby'].includes(task.tag) ||
+      !['Not started', 'In progress', 'Paused', 'Completed'].includes(task.status) ||
+      !num(task.elapsedMs) ||
+      !(task.due === '' || date(task.due)) ||
+      !Array.isArray(task.logs) ||
+      !Array.isArray(task.history) ||
+      !str(task.notes) ||
+      !(task.startedAt === null || num(task.startedAt)) ||
+      !(task.completedAt === null || num(task.completedAt)) ||
+      task.logs.some((log) => !log || !validId(log.id) || !str(log.text) || !num(log.at)) ||
+      task.history.some((item) => !item || !str(item.action) || !num(item.at)) ||
+      (task.workShiftId !== undefined && !validId(task.workShiftId))
     )
       bad();
     if (
-      (t.status === 'In progress' && !(t.startedAt > 0)) ||
-      (t.status !== 'In progress' && t.startedAt !== null) ||
-      (t.status === 'Completed' && !(t.completedAt > 0))
+      (task.status === 'In progress' && !(task.startedAt > 0)) ||
+      (task.status !== 'In progress' && task.startedAt !== null) ||
+      (task.status === 'Completed' && !(task.completedAt > 0))
     )
       bad();
   }
-  for (const t of s.transactions)
+  for (const transaction of state.transactions)
     if (
-      !str(t.title) ||
-      !t.title.trim() ||
-      t.title.length > 120 ||
-      !['income', 'expense'].includes(t.type) ||
-      !Number.isSafeInteger(t.amount) ||
-      t.amount <= 0 ||
-      t.amount > 1000000000 ||
-      !date(t.date) ||
-      t.date < '1900-01-01' ||
-      !['Bank', 'Cash', 'Savings'].includes(t.account) ||
-      !['Food', 'Transport', 'Shopping', 'Home', 'Salary', 'Other'].includes(t.category)
+      !str(transaction.title) ||
+      !transaction.title.trim() ||
+      transaction.title.length > 120 ||
+      !['income', 'expense'].includes(transaction.type) ||
+      !Number.isSafeInteger(transaction.amount) ||
+      transaction.amount <= 0 ||
+      transaction.amount > 1000000000 ||
+      !date(transaction.date) ||
+      transaction.date < '1900-01-01' ||
+      !['Bank', 'Cash', 'Savings'].includes(transaction.account) ||
+      !['Food', 'Transport', 'Shopping', 'Home', 'Salary', 'Other'].includes(transaction.category)
     )
       bad();
-  for (const t of s.shifts) {
+  for (const shift of state.shifts) {
     if (
-      !date(t.date) ||
-      t.date < '1900-01-01' ||
-      !/^([01]\d|2[0-3]):[0-5]\d$/.test(t.start) ||
-      !/^([01]\d|2[0-3]):[0-5]\d$/.test(t.end) ||
-      !Number.isInteger(t.breakMinutes) ||
-      t.breakMinutes < 0 ||
-      !['Planned', 'Completed'].includes(t.status) ||
-      !str(t.note) ||
-      t.note.length > 500 ||
-      (t.taskId !== undefined && !validId(t.taskId)) ||
-      (t.clockInAt !== undefined && t.clockInAt !== null && !num(t.clockInAt)) ||
-      (t.clockOutAt !== undefined && t.clockOutAt !== null && !num(t.clockOutAt)) ||
-      (t.actualBreakMinutes !== undefined &&
-        t.actualBreakMinutes !== null &&
-        (!Number.isInteger(t.actualBreakMinutes) || t.actualBreakMinutes < 0)) ||
-      (t.overtime !== undefined &&
-        (!t.overtime ||
-          typeof t.overtime !== 'object' ||
-          Object.values(t.overtime).some((v) => !Number.isFinite(v) || v < 0)))
+      !date(shift.date) ||
+      shift.date < '1900-01-01' ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(shift.start) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(shift.end) ||
+      !Number.isInteger(shift.breakMinutes) ||
+      shift.breakMinutes < 0 ||
+      !['Planned', 'Completed'].includes(shift.status) ||
+      !str(shift.note) ||
+      shift.note.length > 500 ||
+      (shift.taskId !== undefined && !validId(shift.taskId)) ||
+      (shift.clockInAt !== undefined && shift.clockInAt !== null && !num(shift.clockInAt)) ||
+      (shift.clockOutAt !== undefined && shift.clockOutAt !== null && !num(shift.clockOutAt)) ||
+      (shift.actualBreakMinutes !== undefined &&
+        shift.actualBreakMinutes !== null &&
+        (!Number.isInteger(shift.actualBreakMinutes) || shift.actualBreakMinutes < 0)) ||
+      (shift.overtime !== undefined &&
+        (!shift.overtime ||
+          typeof shift.overtime !== 'object' ||
+          Object.values(shift.overtime).some((value) => !Number.isFinite(value) || value < 0)))
     )
       bad();
-    const toMinutes = (v) => {
-      const [h, m] = v.split(':').map(Number);
-      return h * 60 + m;
+    const toMinutes = (value) => {
+      const [hours, minutes] = value.split(':').map(Number);
+      return hours * 60 + minutes;
     };
-    let gross = toMinutes(t.end) - toMinutes(t.start);
+    let gross = toMinutes(shift.end) - toMinutes(shift.start);
     if (gross < 0) gross += 1440;
-    if (gross === 0 || t.breakMinutes >= gross) bad();
+    if (gross === 0 || shift.breakMinutes >= gross) bad();
   }
   if (
-    s.accounts.length !== 3 ||
-    s.accounts.some(
-      (a) => !['Bank', 'Cash', 'Savings'].includes(a.name) || !Number.isFinite(a.openingBalance),
+    state.accounts.length !== 3 ||
+    state.accounts.some(
+      (account) =>
+        !['Bank', 'Cash', 'Savings'].includes(account.name) ||
+        !Number.isFinite(account.openingBalance),
     ) ||
-    new Set(s.accounts.map((a) => a.name)).size !== 3
+    new Set(state.accounts.map((account) => account.name)).size !== 3
   )
     bad();
-  if (s.tasks.length > 10000 || s.transactions.length > 50000 || s.shifts.length > 10000) bad();
+  if (state.tasks.length > 10000 || state.transactions.length > 50000 || state.shifts.length > 10000)
+    bad();
   if (
-    !Array.isArray(s.pinnedIds) ||
-    s.pinnedIds.some((id) => !s.tasks.some((t) => t.id === id && t.status !== 'Completed')) ||
-    new Set(s.pinnedIds).size !== s.pinnedIds.length
+    !Array.isArray(state.pinnedIds) ||
+    state.pinnedIds.some(
+      (id) => !state.tasks.some((task) => task.id === id && task.status !== 'Completed'),
+    ) ||
+    new Set(state.pinnedIds).size !== state.pinnedIds.length
   )
     bad();
-  s.focusId = s.pinnedIds[0] || null;
-  return s;
+  state.focusId = state.pinnedIds[0] || null;
+  return state;
 }

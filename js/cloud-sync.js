@@ -1,17 +1,17 @@
+import { readLegacyWorkspace, mergeLegacyWorkspace, clearLegacyWorkspace } from './legacy-migration.js';
 import {
   getState,
+  emptyWorkspaceState,
   dateKey,
   pruneExpiredTransactions,
+  setWorkspaceReady,
   subscribe,
   update,
   validateState,
-  workspaceStorageKey,
 } from './storage.js';
-import { acknowledgePendingChanges, applyPendingChanges, readPendingChanges } from './offline-queue.js';
 
 function cloudSafeState(state) {
   const copy = structuredClone(state);
-  // The local convenience lock is device-specific and must never leave this browser.
   delete copy.profile.passwordHash;
   delete copy.profile.salt;
   return JSON.parse(JSON.stringify(copy));
@@ -42,56 +42,106 @@ function restoreNullDefaults(raw) {
   return state;
 }
 
-function fingerprint(state) {
-  const canonicalize = (value) => {
-    if (Array.isArray(value)) return value.map(canonicalize);
-    if (value && typeof value === 'object') {
-      return Object.fromEntries(
-        Object.keys(value)
-          .sort()
-          .map((key) => [key, canonicalize(value[key])]),
-      );
-    }
-    return value;
-  };
-  return JSON.stringify(canonicalize(cloudSafeState(state)));
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+  return value;
 }
 
-function mergeInitial(localState, remoteState) {
-  if (localState.demo) return remoteState;
-  const byId = (items) => new Map(items.map((item) => [item.id, item]));
-  const mergeItems = (localItems, remoteItems) => {
-    const result = byId(localItems);
-    remoteItems.forEach((item) => result.set(item.id, item));
-    return [...result.values()];
-  };
-  const merged = {
-    ...localState,
-    ...remoteState,
-    profile: { ...localState.profile, ...remoteState.profile },
-    tasks: mergeItems(localState.tasks, remoteState.tasks),
-    transactions: mergeItems(localState.transactions, remoteState.transactions),
-    shifts: mergeItems(localState.shifts, remoteState.shifts),
-    pinnedIds: [...new Set([...(remoteState.pinnedIds || []), ...(localState.pinnedIds || [])])],
-    accounts: remoteState.accounts,
-    demo: localState.demo && remoteState.demo,
-  };
+function fingerprint(state) {
+  return JSON.stringify(canonical(cloudSafeState(state)));
+}
+
+const same = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+
+function mergeCollection(baseItems, localItems, remoteItems, keyName) {
+  const base = new Map(baseItems.map((item) => [item[keyName], item]));
+  const local = new Map(localItems.map((item) => [item[keyName], item]));
+  const remote = new Map(remoteItems.map((item) => [item[keyName], item]));
+  const result = [];
+  const keys = new Set([...base.keys(), ...local.keys(), ...remote.keys()]);
+
+  for (const key of keys) {
+    const before = base.get(key);
+    const current = local.get(key);
+    const latest = remote.get(key);
+    const localChanged = !same(before, current);
+    if (!localChanged) {
+      if (latest) result.push(latest);
+      continue;
+    }
+    if (!current) continue;
+    if (!before || !latest) {
+      result.push(current);
+      continue;
+    }
+    const merged = { ...latest };
+    const fields = new Set([...Object.keys(before), ...Object.keys(current)]);
+    for (const field of fields) {
+      if (same(before[field], current[field])) continue;
+      if (Object.prototype.hasOwnProperty.call(current, field)) merged[field] = current[field];
+      else delete merged[field];
+    }
+    result.push(merged);
+  }
+  return result;
+}
+
+function mergeConcurrent(baseState, localState, remoteState) {
+  const merged = structuredClone(remoteState);
+  for (const key of ['tasks', 'transactions', 'shifts'])
+    merged[key] = mergeCollection(baseState[key], localState[key], remoteState[key], 'id');
+  merged.accounts = mergeCollection(
+    baseState.accounts,
+    localState.accounts,
+    remoteState.accounts,
+    'name',
+  );
+  for (const key of ['demo', 'hourlyRate', 'pinnedIds'])
+    if (!same(baseState[key], localState[key])) merged[key] = structuredClone(localState[key]);
+
+  const baseProfile = baseState.profile || {};
+  const localProfile = localState.profile || {};
+  const remoteProfile = remoteState.profile || {};
+  merged.profile = { ...remoteProfile };
+  for (const key of new Set([...Object.keys(baseProfile), ...Object.keys(localProfile)])) {
+    if (same(baseProfile[key], localProfile[key])) continue;
+    if (Object.prototype.hasOwnProperty.call(localProfile, key)) merged.profile[key] = localProfile[key];
+    else delete merged.profile[key];
+  }
+  merged.pinnedIds = merged.pinnedIds.filter((id) =>
+    merged.tasks.some((task) => task.id === id && task.status !== 'Completed'),
+  );
+  merged.focusId = merged.pinnedIds[0] || null;
   return validateState(merged);
 }
 
-function mergeWithExpiredRemoteDedup(localState, remoteState, expiredRemoteIds) {
-  if (!expiredRemoteIds.size) return mergeInitial(localState, remoteState);
-  const localCopy = structuredClone(localState);
-  localCopy.transactions = localCopy.transactions.filter(
-    (transaction) => !expiredRemoteIds.has(transaction.id),
+function pruneExpiredWorkspace(state, now = Date.now()) {
+  let changed = pruneExpiredTransactions(state);
+  const taskCutoff = now - 30 * 86400000;
+  const taskCount = state.tasks.length;
+  state.tasks = state.tasks.filter(
+    (task) =>
+      !(task.status === 'Completed' && task.completedAt && task.completedAt <= taskCutoff),
   );
-  return mergeInitial(localCopy, remoteState);
+  changed ||= state.tasks.length !== taskCount;
+  const cutoff = new Date();
+  cutoff.setFullYear(cutoff.getFullYear() - 1);
+  const cutoffKey = dateKey(cutoff);
+  const shiftCount = state.shifts.length;
+  state.shifts = state.shifts.filter((shift) => shift.date >= cutoffKey);
+  changed ||= state.shifts.length !== shiftCount;
+  state.pinnedIds = (state.pinnedIds || []).filter((id) =>
+    state.tasks.some((task) => task.id === id && task.status !== 'Completed'),
+  );
+  state.focusId = state.pinnedIds[0] || null;
+  return changed;
 }
 
 export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
   const firebase = await import('../script.js');
   const databaseRef = firebase.userWorkspaceRef(userId);
-  const workspaceKey = workspaceStorageKey();
   let stopRemote = () => {};
   let stopLocal = () => {};
   let timer = null;
@@ -103,6 +153,8 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
   let writeAgain = false;
   let lastWriteFingerprint = '';
   let lastSyncedFingerprint = '';
+  let baseState = null;
+  let legacyToClear = null;
   let stopped = false;
 
   const stop = () => {
@@ -111,18 +163,11 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
     window.removeEventListener('online', retryWhenOnline);
     stopRemote();
     stopLocal();
+    setWorkspaceReady(false);
   };
 
-  const scheduleWrite = (delay = 650) => {
+  const scheduleWrite = (delay = 500) => {
     if (stopped || !ready || applyingRemote) return;
-    let pending;
-    try {
-      pending = readPendingChanges(workspaceKey);
-    } catch (error) {
-      onStatus('error', error);
-      return;
-    }
-    if (!pending && lastSyncedFingerprint && fingerprint(getState()) === lastSyncedFingerprint) return;
     localDirty = true;
     localVersion += 1;
     onStatus('syncing');
@@ -131,53 +176,58 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       return;
     }
     clearTimeout(timer);
-    timer = setTimeout(() => writeCurrentState(), delay);
+    timer = setTimeout(writeCurrentState, delay);
   };
+
   const retryWhenOnline = () => {
     if (ready && localDirty) scheduleWrite(0);
   };
   window.addEventListener('online', retryWhenOnline);
 
-  const writeCurrentState = async () => {
+  async function writeCurrentState() {
     if (stopped || !ready || writing) return;
     writing = true;
     const version = localVersion;
-    let queueGeneration = null;
-    try {
-      queueGeneration = readPendingChanges(workspaceKey)?.generation ?? null;
-    } catch (error) {
-      writing = false;
-      onStatus('error', error);
-      return;
-    }
     const state = cloudSafeState(getState());
     const writeFingerprint = fingerprint(state);
     lastWriteFingerprint = writeFingerprint;
     try {
       await firebase.set(databaseRef, {
-        schemaVersion: 1,
+        schemaVersion: 2,
+        legacyMigrationCompleted: true,
         updatedAt: firebase.serverTimestamp(),
         state,
       });
       if (stopped) return;
+      baseState = validateState(structuredClone(state));
       lastSyncedFingerprint = writeFingerprint;
-      if (queueGeneration !== null) acknowledgePendingChanges(workspaceKey, queueGeneration);
-      localDirty = version !== localVersion || !!readPendingChanges(workspaceKey);
+      if (legacyToClear) {
+        const migrated = legacyToClear;
+        if (!clearLegacyWorkspace(migrated)) {
+          legacyToClear = migrated;
+          writing = false;
+          onStatus('error', new Error('Firebase confirmed the migration, but old browser data could not be cleared. It will be retried the next time you sign in.'));
+          return;
+        }
+        legacyToClear = null;
+      }
+      localDirty = version !== localVersion;
       const needsAnotherWrite = writeAgain || localDirty;
       writing = false;
       writeAgain = false;
       if (needsAnotherWrite) {
         localDirty = true;
         clearTimeout(timer);
-        timer = setTimeout(() => writeCurrentState(), 0);
+        timer = setTimeout(writeCurrentState, 0);
+      } else {
+        onStatus('synced');
       }
-      else onStatus('synced');
     } catch (error) {
       writing = false;
       writeAgain = false;
       onStatus('error', error);
     }
-  };
+  }
 
   stopLocal = subscribe(() => {
     if (ready && !applyingRemote) scheduleWrite();
@@ -187,104 +237,115 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
     databaseRef,
     (snapshot) => {
       if (stopped) return;
-      const current = getState();
-      let pending;
+      const rootValue = snapshot.exists() ? snapshot.val() || {} : {};
+      const hasRemoteState = !!rootValue.state;
+      let remoteState;
+      let legacy;
       try {
-        pending = readPendingChanges(workspaceKey);
+        remoteState = hasRemoteState
+          ? validateState(restoreNullDefaults(rootValue.state))
+          : emptyWorkspaceState();
+        legacy = readLegacyWorkspace(userId);
       } catch (error) {
         onStatus('error', error);
         return;
       }
-      if (pending) localDirty = true;
-      if (!snapshot.exists() || !snapshot.val()?.state) {
-        ready = true;
-        lastSyncedFingerprint = '';
-        scheduleWrite(0);
-        return;
-      }
 
-      let remoteState;
-      try {
-        remoteState = validateState(restoreNullDefaults(snapshot.val().state));
-      } catch (error) {
-        onStatus('error', new Error(`Cloud data could not be validated: ${error.message}`));
-        return;
-      }
-
-      const rawRemoteFingerprint = fingerprint(remoteState);
-      const cutoff = new Date();
-      cutoff.setFullYear(cutoff.getFullYear() - 1);
-      const cutoffKey = dateKey(cutoff);
-      const expiredRemoteIds = new Set(
-        remoteState.transactions
-          .filter((transaction) => transaction.date < cutoffKey)
-          .map((transaction) => transaction.id),
-      );
-      const remoteNeedsCleanup = pruneExpiredTransactions(remoteState);
-      const remoteFingerprint = fingerprint(remoteState);
       if (!ready) {
-        let nextState;
+        let initialState;
         try {
-          nextState = mergeWithExpiredRemoteDedup(current, remoteState, expiredRemoteIds);
-          if (pending) nextState = validateState(applyPendingChanges(nextState, pending));
+          initialState = mergeLegacyWorkspace(remoteState, legacy);
+          pruneExpiredWorkspace(initialState);
         } catch (error) {
-          onStatus('error', new Error(`Local and cloud data could not be combined safely: ${error.message}`));
+          onStatus('error', new Error(`Old device data could not be merged safely: ${error.message}`));
           return;
         }
-        const currentFingerprint = fingerprint(current);
-        const mergedFingerprint = fingerprint(nextState);
-        lastSyncedFingerprint = rawRemoteFingerprint;
+        const needsMigrationWrite =
+          !rootValue.legacyMigrationCompleted || legacy.keys.length > 0 || !hasRemoteState;
         ready = true;
-        if (mergedFingerprint !== currentFingerprint) {
-          applyingRemote = true;
-          try {
-            update((state) => Object.assign(state, nextState), { preserveDemo: true, origin: 'remote' });
-          } finally {
-            applyingRemote = false;
-          }
+        baseState = structuredClone(remoteState);
+        lastSyncedFingerprint = fingerprint(remoteState);
+        applyingRemote = true;
+        try {
+          update((state) => Object.assign(state, initialState), {
+            preserveDemo: true,
+            origin: 'remote',
+          });
+        } catch (error) {
+          ready = false;
+          onStatus('error', new Error(`Firebase workspace could not be loaded: ${error.message}`));
+          return;
+        } finally {
+          applyingRemote = false;
         }
-        if (pending || remoteNeedsCleanup || mergedFingerprint !== remoteFingerprint) scheduleWrite(0);
-        else onStatus('synced');
+        if (needsMigrationWrite) {
+          legacyToClear = legacy;
+          scheduleWrite(0);
+        } else {
+          if (!clearLegacyWorkspace(legacy)) {
+            onStatus('error', new Error('Old browser-only app data could not be cleared. Sign in again after closing other My Dock tabs.'));
+            return;
+          }
+          onStatus('synced');
+        }
         return;
       }
 
+      if (!hasRemoteState) return;
+      const rawRemoteFingerprint = fingerprint(remoteState);
+      const remoteNeedsCleanup = pruneExpiredWorkspace(remoteState);
+      const remoteFingerprint = fingerprint(remoteState);
+
       if (rawRemoteFingerprint === lastWriteFingerprint) {
+        baseState = structuredClone(remoteState);
         lastSyncedFingerprint = rawRemoteFingerprint;
         if (writing) return;
         if (localDirty) scheduleWrite(0);
         else onStatus('synced');
         return;
       }
+
       if (localDirty) {
-        // A local edit is still waiting to reach Firebase; retain both sides' distinct records.
         try {
-          let combined = mergeWithExpiredRemoteDedup(current, remoteState, expiredRemoteIds);
-          const currentPending = readPendingChanges(workspaceKey);
-          if (currentPending) combined = validateState(applyPendingChanges(combined, currentPending));
+          const current = getState();
+          const combined = mergeConcurrent(baseState || remoteState, current, remoteState);
+          baseState = structuredClone(remoteState);
           lastSyncedFingerprint = rawRemoteFingerprint;
           if (fingerprint(combined) !== fingerprint(current)) {
             applyingRemote = true;
             try {
-              update((state) => Object.assign(state, combined), { preserveDemo: true, origin: 'remote' });
+              update((state) => Object.assign(state, combined), {
+                preserveDemo: true,
+                origin: 'remote',
+              });
             } finally {
               applyingRemote = false;
             }
           }
-          scheduleWrite();
+          if (remoteNeedsCleanup || fingerprint(combined) !== remoteFingerprint) scheduleWrite(0);
+          else onStatus('synced');
         } catch (error) {
-          onStatus('error', new Error(`Concurrent changes could not be combined safely: ${error.message}`));
+          onStatus('error', new Error(`Concurrent Firebase changes could not be combined: ${error.message}`));
         }
         return;
       }
-      if (fingerprint(current) !== remoteFingerprint) {
+
+      baseState = structuredClone(remoteState);
+      lastSyncedFingerprint = rawRemoteFingerprint;
+      if (fingerprint(getState()) !== remoteFingerprint) {
         applyingRemote = true;
         try {
-          update((state) => Object.assign(state, remoteState), { preserveDemo: true, origin: 'remote' });
+          update((state) => Object.assign(state, remoteState), {
+            preserveDemo: true,
+            origin: 'remote',
+          });
+        } catch (error) {
+          onStatus('error', new Error(`Firebase workspace could not be applied: ${error.message}`));
+          return;
         } finally {
           applyingRemote = false;
         }
       }
-      lastSyncedFingerprint = rawRemoteFingerprint;
       if (remoteNeedsCleanup) scheduleWrite(0);
       else onStatus('synced');
     },
