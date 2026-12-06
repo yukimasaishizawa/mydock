@@ -181,23 +181,32 @@ export function subscribe(callback) {
 
 export function cleanup() {
   const now = Date.now();
+  const today = dateKey(new Date(now));
   const cutoff = new Date();
   cutoff.setFullYear(cutoff.getFullYear() - 1);
-  update((state) => {
-    state.tasks = state.tasks.filter(
-      (task) =>
-        !(
-          task.status === 'Completed' &&
-          task.completedAt &&
-          now - task.completedAt >= 30 * 86400000
-        ),
-    );
-    state.pinnedIds = (Array.isArray(state.pinnedIds) ? state.pinnedIds : []).filter((id) =>
-      state.tasks.some((task) => task.id === id && task.status !== 'Completed'),
-    );
-    state.focusId = state.pinnedIds[0] || null;
-    state.shifts = state.shifts.filter((shift) => shift.date >= dateKey(cutoff));
-  }, { preserveDemo: true });
+  const current = getState();
+  const next = structuredClone(current);
+  pruneExpiredTransactions(next, new Date(now));
+  next.tasks.forEach((task) => {
+    if (
+      task.status === 'Completed' &&
+      task.completedAt &&
+      dateKey(new Date(task.completedAt)) < today &&
+      !task.trashedAt
+    )
+      task.trashedAt = now;
+  });
+  next.tasks = next.tasks.filter(
+    (task) => !(task.trashedAt && now - task.trashedAt >= 15 * 86400000),
+  );
+  next.pinnedIds = (Array.isArray(next.pinnedIds) ? next.pinnedIds : []).filter((id) =>
+    next.tasks.some((task) => task.id === id && task.status !== 'Completed'),
+  );
+  next.focusId = next.pinnedIds[0] || null;
+  next.shifts = next.shifts.filter((shift) => shift.date >= dateKey(cutoff));
+  if (JSON.stringify(current) === JSON.stringify(next)) return false;
+  update((state) => Object.assign(state, next), { preserveDemo: true });
+  return true;
 }
 
 export function shiftHours(shift) {
@@ -299,6 +308,7 @@ export function validateState(state) {
       !str(task.notes) ||
       !(task.startedAt === null || num(task.startedAt)) ||
       !(task.completedAt === null || num(task.completedAt)) ||
+      (task.trashedAt !== undefined && task.trashedAt !== null && !num(task.trashedAt)) ||
       task.logs.some((log) => !log || !validId(log.id) || !str(log.text) || !num(log.at)) ||
       task.history.some((item) => !item || !str(item.action) || !num(item.at)) ||
       (task.workShiftId !== undefined && !validId(task.workShiftId))

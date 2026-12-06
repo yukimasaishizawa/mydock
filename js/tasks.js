@@ -28,6 +28,16 @@ function dayDistance(value) {
   );
 }
 
+function isTrashed(task, today = dateKey()) {
+  return Boolean(task.trashedAt) ||
+    (task.status === 'Completed' && task.completedAt && dateKey(new Date(task.completedAt)) < today);
+}
+
+function trashDaysRemaining(task, now = Date.now()) {
+  if (!task.trashedAt) return null;
+  return Math.max(0, Math.ceil((task.trashedAt + 15 * 86400000 - now) / 86400000));
+}
+
 function dueLabel(task) {
   const date = localDate(task.due);
   const days = dayDistance(task.due);
@@ -140,6 +150,20 @@ export function completeTask(id) {
   return saved;
 }
 
+function restoreTask(id) {
+  const task = findTask(id);
+  if (!task || !isTrashed(task)) return false;
+  const saved = changeTask(id, (current) => {
+    delete current.trashedAt;
+    current.status = current.elapsedMs > 0 ? 'Paused' : 'Not started';
+    current.startedAt = null;
+    current.completedAt = null;
+    history(current, 'Restored from Trash');
+  });
+  if (saved) toast('Task restored from Trash.');
+  return saved;
+}
+
 function pinTask(id) {
   const task = findTask(id);
   if (!task || task.status === 'Completed') {
@@ -168,6 +192,8 @@ export function taskTile(task, compact = false) {
   const id = esc(task.id);
   const tag = TAGS.includes(task.tag) ? task.tag : 'Work';
   const completed = task.status === 'Completed';
+  const trashed = isTrashed(task);
+  const daysRemaining = trashed ? trashDaysRemaining(task) ?? 15 : null;
   const running = !completed && task.startedAt !== null && task.startedAt !== undefined;
   const state = getState();
   const pinned =
@@ -180,27 +206,35 @@ export function taskTile(task, compact = false) {
       : 'Start timer';
   return `<article class="task-tile ${tag.toLowerCase()}${compact ? ' compact' : ''}${completed ? ' completed' : ''}${pinned ? ' pinned' : ''}" data-task-id="${id}">
     <div class="task-main">
-      <div class="row gap"><span class="task-tag tag ${tag.toLowerCase()}">${esc(tag)}</span>${pinned ? `<span class="badge">${icon('pin', 12)} Focus</span>` : ''}${overdue ? '<span class="badge overdue">Overdue</span>' : ''}</div>
+      <div class="row gap">
+        <span class="task-tag tag ${tag.toLowerCase()}">${esc(tag)}</span>
+        ${pinned ? `<span class="badge">${icon('pin', 12)} Focus</span>` : ''}
+        ${overdue ? '<span class="badge overdue">Overdue</span>' : ''}
+        ${trashed ? `<span class="badge trash-expiry">Trash · deletes in ${daysRemaining} ${daysRemaining === 1 ? 'day' : 'days'}</span>` : ''}
+      </div>
       <h3 class="task-title"><button type="button" class="task-open" data-action="open-task" data-open-task="${id}" data-task-id="${id}">${esc(task.title)}</button></h3>
       <div class="task-meta"><span>${icon('calendar', 14)} ${completed && task.completedAt ? `Completed ${esc(timestamp(task.completedAt))}` : esc(dueLabel(task))}</span><span class="task-status">${esc(task.status)}</span></div>
     </div>
     <div class="task-actions">
       <span class="task-timer" data-elapsed="${id}" aria-label="Time spent">${esc(formatDuration(elapsed(task)))}</span>
-      ${
-        !completed
+      ${trashed
+        ? `<button class="btn small" type="button" data-action="restore-task" data-task-id="${id}">${icon('back', 15)} Restore</button>`
+        : !completed
           ? `<button class="icon-btn${pinned ? ' active' : ''}" type="button" data-action="pin-task" data-pin-task="${id}" data-task-id="${id}" aria-pressed="${pinned}" aria-label="${pinned ? 'Unpin focus' : 'Pin as focus'}: ${esc(task.title)}" title="${pinned ? 'Unpin focus' : 'Pin as focus'}">${icon('pin', 17)}</button>
       <button class="icon-btn" type="button" data-action="toggle-timer" data-timer="${id}" data-task-id="${id}" aria-label="${timerLabel}: ${esc(task.title)}" title="${timerLabel}">${icon(running ? 'pause' : 'play', 18)}</button>
       <button class="icon-btn" type="button" data-action="complete-task" data-complete-task="${id}" data-task-id="${id}" aria-label="Complete task: ${esc(task.title)}" title="Complete task">${icon('check', 18)}</button>`
-          : `<span class="badge">${icon('check', 14)} Done</span>`
-      }
+          : `<span class="badge">${icon('check', 14)} Done</span>`}
     </div>
   </article>`;
 }
 
 function matchingTasks() {
   const query = filters.query.trim().toLocaleLowerCase();
+  const today = dateKey();
   return getState().tasks.filter((task) => {
-    if (filters.tag !== 'All' && task.tag !== filters.tag) return false;
+    const trashed = isTrashed(task, today);
+    if (filters.tag === 'Trash' ? !trashed : trashed) return false;
+    if (filters.tag !== 'All' && filters.tag !== 'Trash' && task.tag !== filters.tag) return false;
     if (!query) return true;
     return [task.title, task.tag, task.notes, ...(task.logs || []).map((log) => log.text)].some(
       (value) =>
@@ -219,15 +253,23 @@ function groupHTML(title, tasks, subtitle = '') {
 function refreshView(root) {
   if (!root || !root.isConnected) return;
   const tasks = matchingTasks();
-  const active = tasks.filter((task) => task.status !== 'Completed');
-  const completed = tasks
-    .filter((task) => task.status === 'Completed')
+  const trashView = filters.tag === 'Trash';
+  const todayKey = dateKey();
+  const active = trashView ? [] : tasks.filter((task) => task.status !== 'Completed');
+  const completed = (trashView ? [] : tasks)
+    .filter(
+      (task) =>
+        task.status === 'Completed' &&
+        task.completedAt &&
+        dateKey(new Date(task.completedAt)) === todayKey &&
+        !isTrashed(task, todayKey),
+    )
     .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
   const byDue = (a, b) =>
     String(a.due || '').localeCompare(String(b.due || '')) ||
     String(a.title).localeCompare(String(b.title));
   active.sort(byDue);
-  const today = active.filter(
+  const dueToday = active.filter(
     (task) => dayDistance(task.due) !== null && dayDistance(task.due) <= 0,
   );
   const tomorrow = active.filter((task) => dayDistance(task.due) === 1);
@@ -238,38 +280,51 @@ function refreshView(root) {
   const pinned = active
     .filter((task) => (state.pinnedIds || (state.focusId ? [state.focusId] : [])).includes(task.id))
     .sort(byDue);
-  const completeHTML = `<details class="completed-accordion card" data-completed${filters.completedOpen ? ' open' : ''}><summary class="row between"><span>${icon('check', 18)} Completed <span class="badge">${completed.length}</span></span><span class="muted">${icon('chevron', 16)}</span></summary><div class="completed-content"><p class="muted">Completed tasks stay here for 30 days, then are removed automatically.</p>${completed.length ? `<div class="task-list">${completed.map((task) => taskTile(task)).join('')}</div>` : '<p class="muted">No completed tasks match this view yet.</p>'}</div></details>`;
-  let groups = groupHTML('Pinned', pinned, 'Your pinned tasks');
-  groups += groupHTML(
-    'Today',
-    today,
-    today.some((task) => dayDistance(task.due) < 0)
-      ? 'Includes overdue tasks'
-      : 'One small win at a time',
-  );
-  groups += groupHTML('Tomorrow', tomorrow);
-  if (upcoming.length) {
-    groups += `<section class="task-group"><div class="section-title"><h2>Upcoming <span class="muted">${upcoming.length}</span></h2></div>${upcomingDates
-      .map(
-        (due) =>
-          `<div class="task-date-group"><h3 class="muted">${esc(localDate(due).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))}</h3><div class="task-list">${upcoming
-            .filter((task) => task.due === due)
-            .map((task) => taskTile(task))
-            .join('')}</div></div>`,
-      )
-      .join('')}</section>`;
+  const completeHTML = trashView
+    ? ''
+    : `<details class="completed-accordion card" data-completed${filters.completedOpen ? ' open' : ''}><summary class="row between"><span>${icon('check', 18)} Completed <span class="badge">${completed.length}</span></span><span class="muted">${icon('chevron', 16)}</span></summary><div class="completed-content"><p class="muted">Only tasks completed today stay here. Earlier completions move to Trash and are permanently removed 15 days later.</p>${completed.length ? `<div class="task-list">${completed.map((task) => taskTile(task)).join('')}</div>` : '<p class="muted">No tasks completed today match this view.</p>'}</div></details>`;
+  let groups = '';
+  if (trashView) {
+    groups = groupHTML('Trash', tasks, 'Permanently removed 15 days after moving here');
+  } else {
+    groups = groupHTML('Pinned', pinned, 'Your pinned tasks');
+    groups += groupHTML(
+      'Today',
+      dueToday,
+      dueToday.some((task) => dayDistance(task.due) < 0)
+        ? 'Includes overdue tasks'
+        : 'One small win at a time',
+    );
+    groups += groupHTML('Tomorrow', tomorrow);
+    if (upcoming.length) {
+      groups += `<section class="task-group"><div class="section-title"><h2>Upcoming <span class="muted">${upcoming.length}</span></h2></div>${upcomingDates
+        .map(
+          (due) =>
+            `<div class="task-date-group"><h3 class="muted">${esc(localDate(due).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))}</h3><div class="task-list">${upcoming
+              .filter((task) => task.due === due)
+              .map((task) => taskTile(task))
+              .join('')}</div></div>`,
+        )
+        .join('')}</section>`;
+    }
+    groups += groupHTML('No due date', noDue, 'Room to plan');
   }
-  groups += groupHTML('No due date', noDue, 'Room to plan');
   if (!tasks.length)
     groups = emptyState(
       'tasks',
-      filters.query || filters.tag !== 'All' ? 'No matching tasks' : 'Make room for focus',
-      filters.query || filters.tag !== 'All'
-        ? 'Try another search or clear your filters.'
-        : 'Add a task and pick your next small win.',
+      filters.tag === 'Trash' && !filters.query
+        ? 'Trash is empty'
+        : filters.query || filters.tag !== 'All'
+          ? 'No matching tasks'
+          : 'Make room for focus',
+      filters.tag === 'Trash' && !filters.query
+        ? 'Completed tasks from earlier days appear here. Trash items are deleted after 15 days.'
+        : filters.query || filters.tag !== 'All'
+          ? 'Try another search or clear your filters.'
+          : 'Add a task and pick your next small win.',
       `<button type="button" class="btn primary" data-action="${filters.query || filters.tag !== 'All' ? 'clear-filters' : 'show-new'}">${filters.query || filters.tag !== 'All' ? 'Clear filters' : 'Add your first task'}</button>`,
     );
-  else if (!active.length)
+  else if (!trashView && !active.length)
     groups = emptyState(
       'check',
       'Nothing active in this view',
@@ -277,7 +332,9 @@ function refreshView(root) {
     );
   root.querySelector('[data-task-groups]').innerHTML = completeHTML + groups;
   root.querySelector('[data-result-count]').textContent =
-    `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} · ${active.length} active`;
+    trashView
+      ? `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} in Trash`
+      : `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} · ${active.length} active`;
   root.querySelectorAll('[data-tag-filter]').forEach((button) => {
     const selected = button.dataset.tagFilter === filters.tag;
     button.classList.toggle('active', selected);
@@ -304,7 +361,7 @@ export function renderTasks(container) {
         <div class="field"><label for="new-task-due">Due date <span class="muted">(optional)</span></label><input id="new-task-due" name="due" type="date"></div>
         <div class="row gap full"><button type="submit" class="btn primary">${icon('plus', 16)} Add task</button><button type="button" class="btn ghost" data-action="hide-new">Cancel</button></div>
       </form>
-      <div class="file-toolbar task-toolbar row between"><div class="segmented" role="group" aria-label="Filter tasks by tag">${['All', ...TAGS].map((tag) => `<button type="button" data-tag-filter="${tag}" aria-pressed="${filters.tag === tag}" class="${filters.tag === tag ? 'active' : ''}">${tag}</button>`).join('')}</div><div class="field task-search"><label for="task-search" class="muted">Search tasks</label><input type="search" id="task-search" data-task-search value="${esc(filters.query)}" placeholder="Search tasks, notes, or logs…" autocomplete="off"></div></div>
+      <div class="file-toolbar task-toolbar row between"><div class="segmented" role="group" aria-label="Filter tasks by tag">${['All', ...TAGS, 'Trash'].map((tag) => `<button type="button" data-tag-filter="${tag}" aria-pressed="${filters.tag === tag}" class="${filters.tag === tag ? 'active' : ''}">${tag}</button>`).join('')}</div><div class="field task-search"><label for="task-search" class="muted">Search tasks</label><input type="search" id="task-search" data-task-search value="${esc(filters.query)}" placeholder="Search tasks, notes, or logs…" autocomplete="off"></div></div>
       <p class="muted" data-result-count role="status"></p><div data-task-groups></div>
     </section>`;
     root = container.querySelector('[data-tasks-view]');
@@ -329,7 +386,10 @@ export function renderTasks(container) {
           root.querySelector('[data-task-search]').value = '';
           refreshView(root);
         } else if (action === 'open-task') openTask(id);
-        else if (action === 'toggle-timer') {
+        else if (action === 'restore-task') {
+          restoreTask(id);
+          refreshView(root);
+        } else if (action === 'toggle-timer') {
           toggleTimer(id);
           refreshView(root);
         } else if (action === 'complete-task') {
@@ -592,6 +652,7 @@ export function openTask(id) {
       else if (action === 'reopen') {
         if (
           changeTask(id, (current) => {
+            delete current.trashedAt;
             current.status = current.elapsedMs > 0 ? 'Paused' : 'Not started';
             current.startedAt = null;
             current.completedAt = null;

@@ -4,6 +4,8 @@ import {
   emptyWorkspaceState,
   dateKey,
   pruneExpiredTransactions,
+  cleanup as cleanupWorkspace,
+  isWorkspaceReady,
   setWorkspaceReady,
   subscribe,
   update,
@@ -119,11 +121,21 @@ function mergeConcurrent(baseState, localState, remoteState) {
 
 function pruneExpiredWorkspace(state, now = Date.now()) {
   let changed = pruneExpiredTransactions(state);
-  const taskCutoff = now - 30 * 86400000;
+  const today = dateKey(new Date(now));
+  for (const task of state.tasks) {
+    if (
+      task.status === 'Completed' &&
+      task.completedAt &&
+      dateKey(new Date(task.completedAt)) < today &&
+      !task.trashedAt
+    ) {
+      task.trashedAt = now;
+      changed = true;
+    }
+  }
   const taskCount = state.tasks.length;
   state.tasks = state.tasks.filter(
-    (task) =>
-      !(task.status === 'Completed' && task.completedAt && task.completedAt <= taskCutoff),
+    (task) => !(task.trashedAt && now - task.trashedAt >= 15 * 86400000),
   );
   changed ||= state.tasks.length !== taskCount;
   const cutoff = new Date();
@@ -145,6 +157,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
   let stopRemote = () => {};
   let stopLocal = () => {};
   let timer = null;
+  let dailyCleanupTimer = null;
   let ready = false;
   let applyingRemote = false;
   let localDirty = false;
@@ -160,6 +173,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
   const stop = () => {
     stopped = true;
     clearTimeout(timer);
+    clearTimeout(dailyCleanupTimer);
     window.removeEventListener('online', retryWhenOnline);
     stopRemote();
     stopLocal();
@@ -183,6 +197,37 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
     if (ready && localDirty) scheduleWrite(0);
   };
   window.addEventListener('online', retryWhenOnline);
+
+  function scheduleDailyCleanup(delay = null) {
+    if (stopped || !ready) return;
+    clearTimeout(dailyCleanupTimer);
+    const now = Date.now();
+    const nextMidnight = new Date(now);
+    nextMidnight.setHours(24, 0, 1, 0);
+    const nextTrashExpiry = getState().tasks.reduce(
+      (earliest, task) =>
+        task.trashedAt
+          ? Math.min(earliest, task.trashedAt + 15 * 86400000)
+          : earliest,
+      Infinity,
+    );
+    const nextCleanupAt = Math.min(nextMidnight.getTime(), nextTrashExpiry);
+    const wait = delay ?? Math.max(1000, nextCleanupAt - now);
+    dailyCleanupTimer = setTimeout(() => {
+      dailyCleanupTimer = null;
+      if (stopped) return;
+      if (!isWorkspaceReady()) {
+        scheduleDailyCleanup(60000);
+        return;
+      }
+      try {
+        cleanupWorkspace();
+      } catch (error) {
+        onStatus('error', error);
+      }
+      scheduleDailyCleanup();
+    }, wait);
+  }
 
   async function writeCurrentState() {
     if (stopped || !ready || writing) return;
@@ -230,7 +275,10 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
   }
 
   stopLocal = subscribe(() => {
-    if (ready && !applyingRemote) scheduleWrite();
+    if (ready && !applyingRemote) {
+      scheduleWrite();
+      scheduleDailyCleanup();
+    }
   });
 
   stopRemote = firebase.onValue(
@@ -253,15 +301,19 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
 
       if (!ready) {
         let initialState;
+        let initialNeedsCleanup = false;
         try {
           initialState = mergeLegacyWorkspace(remoteState, legacy);
-          pruneExpiredWorkspace(initialState);
+          initialNeedsCleanup = pruneExpiredWorkspace(initialState);
         } catch (error) {
           onStatus('error', new Error(`Old device data could not be merged safely: ${error.message}`));
           return;
         }
         const needsMigrationWrite =
-          !rootValue.legacyMigrationCompleted || legacy.keys.length > 0 || !hasRemoteState;
+          !rootValue.legacyMigrationCompleted ||
+          legacy.keys.length > 0 ||
+          !hasRemoteState ||
+          initialNeedsCleanup;
         ready = true;
         baseState = structuredClone(remoteState);
         lastSyncedFingerprint = fingerprint(remoteState);
@@ -278,6 +330,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
         } finally {
           applyingRemote = false;
         }
+        scheduleDailyCleanup();
         if (needsMigrationWrite) {
           legacyToClear = legacy;
           scheduleWrite(0);
@@ -299,6 +352,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       if (rawRemoteFingerprint === lastWriteFingerprint) {
         baseState = structuredClone(remoteState);
         lastSyncedFingerprint = rawRemoteFingerprint;
+        scheduleDailyCleanup();
         if (writing) return;
         if (localDirty) scheduleWrite(0);
         else onStatus('synced');
@@ -322,6 +376,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
               applyingRemote = false;
             }
           }
+          scheduleDailyCleanup();
           if (remoteNeedsCleanup || fingerprint(combined) !== remoteFingerprint) scheduleWrite(0);
           else onStatus('synced');
         } catch (error) {
@@ -346,6 +401,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
           applyingRemote = false;
         }
       }
+      scheduleDailyCleanup();
       if (remoteNeedsCleanup) scheduleWrite(0);
       else onStatus('synced');
     },
