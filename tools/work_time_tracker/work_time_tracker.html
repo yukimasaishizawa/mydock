@@ -15,7 +15,7 @@
         <div>
           <p class="eyebrow">Make your time count</p>
           <h1>Work time</h1>
-          <p>Work records sync to Firebase when you sign in.</p>
+          <p>Work records are loaded from and saved to Firebase only.</p>
         </div>
         <button type="button" class="btn primary" id="add-shift">
           <span data-icon="plus"></span> Add shift
@@ -155,9 +155,7 @@
             <div>
               <h3>Firebase sync</h3>
               <p>
-                When signed in, your work records sync to your Firebase workspace. A local copy is kept on
-                this device. My Dock removes shifts older than one calendar year at startup; export a
-                full backup from settings to keep an archive.
+                Your work records are read from and written directly to your Firebase workspace. No work data is cached on this device. My Dock removes shifts older than one calendar year after Firebase sync; export a full backup from settings to keep an archive.
               </p>
             </div>
           </section>
@@ -195,7 +193,7 @@
         </form>
         <div id="work-shifts"></div>
       </section>
-      <footer class="tool-footer">Net working time · JPY estimates · Firebase sync when signed in</footer>
+      <footer class="tool-footer">Net working time · JPY estimates · Firebase-only storage</footer>
     </main>
     <noscript><p class="card">Enable JavaScript to manage Firebase-synced work records.</p></noscript>
   </body>

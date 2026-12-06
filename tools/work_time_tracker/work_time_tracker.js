@@ -1,4 +1,4 @@
-import { getState, update, subscribe, uid, dateKey, money } from '../../js/storage.js';
+import { getState, update, subscribe, uid, dateKey, money, isWorkspaceReady, hydrateWorkspaceState } from '../../js/storage.js';
 import { icon, escapeHTML, toast, modal, closeModal, emptyState } from '../../js/ui.js';
 import { renderAttendance, initializeAttendance } from './attendance.js';
 import { openBulkShift } from './bulk_shift.js';
@@ -244,6 +244,7 @@ function renderShifts(state = getState()) {
 
 function render(state = getState()) {
   if (!root) return;
+  root.toggleAttribute('inert', !isWorkspaceReady());
   root.querySelector('#work-demo').hidden = !state.demo;
   root.querySelector('#work-prev').disabled = month === '1900-01';
   root.querySelector('#work-next').disabled = month === '9999-12';
@@ -521,12 +522,26 @@ function init() {
       input.value = String(rate);
     }
   };
+  window.addEventListener('message', (event) => {
+    if (
+      event.origin !== location.origin ||
+      event.source !== window.parent ||
+      event.data?.type !== 'mydock:workspace-state'
+    )
+      return;
+    try {
+      hydrateWorkspaceState(event.data.state, !!event.data.ready);
+    } catch {
+      showError(root.querySelector('#tool-storage-error'), 'Firebase work data could not be validated.');
+    }
+  });
+  window.addEventListener('dock:workspace-status', render);
   window.addEventListener('dock:storage-error', (event) =>
     showError(
       root.querySelector('#tool-storage-error'),
       String(
         event.detail ||
-          'Browser storage is unavailable. Export a full backup from My Dock settings.',
+          'Firebase is unavailable. Reconnect before changing this data.',
       ),
     ),
   );
