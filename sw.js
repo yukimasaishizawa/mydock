@@ -1,4 +1,4 @@
-const CACHE = 'mydock-shell-__BUILD_HASH__-v3';
+const CACHE = 'mydock-shell-__BUILD_HASH__-v4';
 const ROOT = new URL('./', self.location.href);
 const ASSETS = [
   './index.html',
@@ -9,7 +9,7 @@ const ASSETS = [
   './manifest.json',
   './js/ui.js',
   './js/storage.js',
-  './js/offline-queue.js',
+  './js/legacy-migration.js',
   './js/cloud-sync.js',
   './js/tasks.js',
   './js/dashboard.js',

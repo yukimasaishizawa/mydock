@@ -9,10 +9,9 @@ import {
   emptyWorkspace,
   validateState,
   selectWorkspace,
-  isFinanceCloudReady,
   setFinanceCloudReady,
-  rememberedFirebaseUserId,
-  rememberFirebaseUserId,
+  isWorkspaceReady,
+  setWorkspaceReady,
 } from './js/storage.js';
 import { icon, escapeHTML, toast, modal, closeModal, downloadJSON } from './js/ui.js';
 import { renderDashboard, relockBalances } from './js/dashboard.js';
@@ -30,7 +29,6 @@ let lastTickDate = dateKey();
 let installPrompt = null;
 let rendering = false;
 let workspaceTransition = false;
-let accessLocked = false;
 let firebaseModule = null;
 let firebaseUser = null;
 let firebaseUnsubscribe = () => {};
@@ -41,34 +39,38 @@ let appStarted = false;
 let activeWorkspaceId = null;
 let firebaseInitialization = null;
 let settingsBody = null;
-let cloudStatus = 'local';
-let authFallbackTimer = null;
-function trusted() {
-  try {
-    return localStorage.getItem('mydock:trusted') === 'yes';
-  } catch {
-    return false;
-  }
+let cloudStatus = 'connecting';
+let cleanedWorkspaceId = null;
+let profileEmailSetFor = null;
+function renderWorkspaceGate(container) {
+  const title =
+    cloudStatus === 'error'
+      ? 'Firebase connection needs attention.'
+      : cloudStatus === 'connecting' || cloudStatus === 'syncing'
+        ? 'Connecting to your Firebase workspace…'
+        : 'Sign in to your Firebase workspace.';
+  const detail =
+    cloudStatus === 'error'
+      ? 'Dashboard, Tasks, Expenses, and Work time are unavailable until Firebase is reachable. No edits are stored on this device.'
+      : 'Dashboard, Tasks, Expenses, and Work time load from Firebase only. Sign in and wait for the initial sync before viewing or editing this data.';
+  container.innerHTML = `<section class="card empty-state"><span class="empty-icon">${icon('shield', 24)}</span><h2>${escapeHTML(title)}</h2><p>${escapeHTML(detail)}</p><button class="btn primary" type="button" data-open-settings>Open Firebase settings</button></section>`;
+  container.querySelector('[data-open-settings]').onclick = settings;
 }
-function setTrusted(value) {
-  localStorage.setItem('mydock:trusted', value ? 'yes' : 'no');
-}
-function setWorkspaceLocked(value) {
-  accessLocked = value;
-  document.querySelectorAll('.site-header, #view, .dock').forEach((element) => {
-    element.inert = value;
-  });
-}
+
 function render() {
   if (!appStarted || rendering) return;
   rendering = true;
   try {
     view.classList.toggle('tool-host', ['expenses', 'work'].includes(currentTab));
-    if (currentTab === 'dashboard') renderDashboard(view);
-    if (currentTab === 'tasks') renderTasks(view);
-    if (currentTab === 'files')
+    if (currentTab === 'files') {
       renderFiles(view, { user: firebaseUser }).catch((err) => toast(err.message));
-    if (['expenses', 'work'].includes(currentTab)) {
+    } else if (!isWorkspaceReady()) {
+      renderWorkspaceGate(view);
+    } else if (currentTab === 'dashboard') {
+      renderDashboard(view);
+    } else if (currentTab === 'tasks') {
+      renderTasks(view);
+    } else if (['expenses', 'work'].includes(currentTab)) {
       const src =
         currentTab === 'expenses'
           ? './tools/expense_manager/expense_manager.html'
@@ -79,14 +81,19 @@ function render() {
         frame.addEventListener('load', () => {
           requestToolHeight(frame);
           if (currentTab === 'expenses') sendFinanceStateToFrame();
+          if (currentTab === 'work') sendWorkspaceStateToFrame();
         });
+      } else if (currentTab === 'expenses') {
+        sendFinanceStateToFrame();
+      } else {
+        sendWorkspaceStateToFrame();
       }
     }
-    document.querySelectorAll('[data-tab]').forEach((b) => {
-      const active = b.dataset.tab === currentTab;
-      b.classList.toggle('active', active);
-      if (active) b.setAttribute('aria-current', 'page');
-      else b.removeAttribute('aria-current');
+    document.querySelectorAll('[data-tab]').forEach((button) => {
+      const active = button.dataset.tab === currentTab;
+      button.classList.toggle('active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
     });
     const name = getState().profile.name || 'A';
     document.getElementById('profile-btn').textContent = name[0].toUpperCase();
@@ -101,7 +108,7 @@ function sendFinanceStateToFrame() {
   frame.contentWindow.postMessage(
     {
       type: 'mydock:finance-state',
-      ready: isFinanceCloudReady(),
+      ready: isWorkspaceReady(),
       status: cloudStatus,
       transactions: state.transactions,
       accounts: state.accounts,
@@ -109,8 +116,21 @@ function sendFinanceStateToFrame() {
     location.origin,
   );
 }
+function sendWorkspaceStateToFrame() {
+  const frame = view.querySelector('iframe');
+  if (currentTab !== 'work' || !frame?.contentWindow) return;
+  frame.contentWindow.postMessage(
+    {
+      type: 'mydock:workspace-state',
+      ready: isWorkspaceReady(),
+      status: cloudStatus,
+      state: getState(),
+    },
+    location.origin,
+  );
+}
 function go(tab, taskId) {
-  if (accessLocked || !knownTabs.includes(tab)) return;
+  if (!knownTabs.includes(tab)) return;
   relockBalances();
   currentTab = tab;
   history.replaceState(null, '', `#${tab}`);
@@ -123,7 +143,7 @@ window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 window.addEventListener('dock:navigate', (e) => go(e.detail.tab, e.detail.taskId));
 window.addEventListener('dock:storage-error', (e) => toast(e.detail));
 window.addEventListener('error', (e) => {
-  if (e.message) toast('Something could not be completed. Your saved data is still here.');
+  if (e.message) toast('Something could not be completed. Check your Firebase connection.');
 });
 window.addEventListener('unhandledrejection', (e) => {
   toast(e.reason?.message || 'This action could not be completed. Please try again.');
@@ -132,28 +152,28 @@ subscribe(() => {
   if (workspaceTransition) return;
   if (appStarted && ['dashboard', 'tasks'].includes(currentTab)) render();
   if (appStarted && currentTab === 'expenses') sendFinanceStateToFrame();
+  if (appStarted && currentTab === 'work') sendWorkspaceStateToFrame();
 });
 window.addEventListener('message', (event) => {
   const frame = view.querySelector('iframe');
-  if (
-    event.origin !== location.origin ||
-    event.source !== frame?.contentWindow ||
-    currentTab !== 'expenses' ||
-    event.data?.type !== 'mydock:finance-update'
-  )
-    return;
+  if (event.origin !== location.origin || event.source !== frame?.contentWindow) return;
   try {
-    const next = validateState({
-      ...getState(),
-      transactions: event.data.transactions,
-      accounts: event.data.accounts,
-    });
-    update((state) => {
-      state.transactions = next.transactions;
-      state.accounts = next.accounts;
-    });
+    if (currentTab === 'expenses' && event.data?.type === 'mydock:finance-update') {
+      const next = validateState({
+        ...getState(),
+        transactions: event.data.transactions,
+        accounts: event.data.accounts,
+      });
+      update((state) => {
+        state.transactions = next.transactions;
+        state.accounts = next.accounts;
+      });
+    } else if (currentTab === 'work' && event.data?.type === 'mydock:workspace-update') {
+      const next = validateState(event.data.state);
+      update((state) => Object.assign(state, next));
+    }
   } catch {
-    toast('Expense changes could not be validated for Firebase sync.');
+    toast('The tool changes could not be validated for Firebase sync.');
   }
 });
 function connection() {
@@ -175,7 +195,7 @@ function tick() {
   const currentDate = dateKey();
   if (currentDate !== lastTickDate) {
     lastTickDate = currentDate;
-    if (currentTab === 'dashboard' && appStarted && !accessLocked) render();
+    if (currentTab === 'dashboard' && appStarted && isWorkspaceReady()) render();
   }
   const s = getState();
   document.querySelectorAll('[data-elapsed]').forEach((el) => {
@@ -199,71 +219,6 @@ function tick() {
 }
 tick();
 setInterval(tick, 1000);
-function showProfileSetup() {
-  closeModal();
-  if (document.querySelector('.auth-overlay')) return;
-  const state = getState();
-  const previousFocus = document.activeElement;
-  setWorkspaceLocked(true);
-  const el = document.createElement('div');
-  el.className = 'auth-overlay';
-  el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-modal', 'true');
-  el.setAttribute('aria-label', 'Set your display name');
-  el.innerHTML = `<section class="auth-card"><img src="./files/logo.png" alt="My Dock"><div class="eyebrow">YOUR PERSONAL HARBOR</div><h1>Make yourself at home.</h1><p>Choose a display name for your workspace. It will be saved on this device and remembered when you return.</p><form id="access-form"><label class="field">Your name<input name="name" value="${escapeHTML(state.profile.name)}" maxlength="60" required autocomplete="name"></label><p id="access-error" role="alert" style="color:#b25246;display:none;margin:0"></p><button class="btn primary" type="submit">Continue ${icon('arrow', 15)}</button></form><p class="auth-note">${icon('shield', 12)} This is only your local display name, not a Firebase sign-in. Firebase settings remain available separately.</p></section>`;
-  document.body.append(el);
-  document.body.style.overflow = 'hidden';
-  const keepFocus = (event) => {
-    if (el.isConnected && !el.contains(event.target)) el.querySelector('input,button')?.focus();
-  };
-  document.addEventListener('focusin', keepFocus);
-  el.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab') return;
-    const fields = [...el.querySelectorAll('input,button:not([disabled])')];
-    const first = fields[0],
-      last = fields.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
-  });
-  const form = el.querySelector('form');
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    const button = form.querySelector('button');
-    button.disabled = true;
-    try {
-      const name = String(new FormData(form).get('name') || '').trim();
-      if (!name) throw new Error('Enter your name.');
-      update((current) => {
-        current.profile.name = name;
-        delete current.profile.passwordHash;
-        delete current.profile.salt;
-      });
-      setTrusted(true);
-      document.removeEventListener('focusin', keepFocus);
-      setWorkspaceLocked(false);
-      el.remove();
-      document.body.style.overflow = '';
-      render();
-      (previousFocus?.isConnected
-        ? previousFocus
-        : document.getElementById('profile-btn')
-      )?.focus();
-      toast('Your name is saved on this device.');
-    } catch (error) {
-      const message = form.querySelector('#access-error');
-      message.textContent = error.message;
-      message.style.display = 'block';
-    } finally {
-      button.disabled = false;
-    }
-  };
-  requestAnimationFrame(() => form.querySelector('input')?.focus());
-}
 function firebaseErrorMessage(error) {
   const messages = {
     'auth/invalid-credential': 'Email or password is incorrect.',
@@ -280,44 +235,81 @@ function firebaseErrorMessage(error) {
 }
 function cloudStatusText() {
   return {
-    local: 'Local workspace — offline edits are kept on this device until Firebase sync is available.',
+    'auth-required': 'Sign in to load and edit your Firebase workspace.',
     connecting: 'Connecting to your private Firebase workspace…',
-    syncing: 'Saving changes to your Firebase workspace…',
+    syncing: 'Saving changes to Firebase…',
     synced: 'Your workspace is synced with Firebase.',
-    error: `Cloud sync needs attention: ${firebaseUnavailableReason || 'check your connection and Realtime Database Rules.'}`,
-  }[cloudStatus];
+    error: `Firebase sync needs attention: ${firebaseUnavailableReason || 'check your connection and Realtime Database Rules.'}`,
+  }[cloudStatus] || 'Firebase sign-in is required. No workspace data is stored on this device.';
 }
+
 function setCloudStatus(status, error) {
   cloudStatus = status;
   if (error) firebaseUnavailableReason = firebaseErrorMessage(error);
-  if (status === 'synced' && firebaseUser) setFinanceCloudReady(true);
-  else if (status === 'error' || status === 'connecting') setFinanceCloudReady(false);
+  if (status === 'synced' && firebaseUser) {
+    setWorkspaceReady(true);
+    setFinanceCloudReady(true);
+    if (cleanedWorkspaceId !== firebaseUser.uid) {
+      cleanedWorkspaceId = firebaseUser.uid;
+      try {
+        cleanup();
+      } catch (cleanupError) {
+        toast(cleanupError.message);
+      }
+    }
+    if (firebaseUser.email && profileEmailSetFor !== firebaseUser.uid && !getState().profile.email) {
+      profileEmailSetFor = firebaseUser.uid;
+      update((state) => {
+        state.profile.email = firebaseUser.email;
+      });
+    }
+  } else if (['connecting', 'error', 'auth-required'].includes(status)) {
+    setWorkspaceReady(false);
+    setFinanceCloudReady(false);
+  }
   const message = settingsBody?.querySelector('#cloud-sync-status');
   if (message) message.textContent = cloudStatusText();
   const pill = document.querySelector('.local-pill');
-  if (pill) pill.textContent = firebaseUser ? 'Firebase sync' : 'Local workspace';
+  if (pill)
+    pill.textContent = isWorkspaceReady()
+      ? 'Firebase synced'
+      : firebaseUser
+        ? 'Firebase connecting'
+        : 'Sign-in required';
   sendFinanceStateToFrame();
+  sendWorkspaceStateToFrame();
+  if (appStarted) render();
+  refreshSettingsControls();
 }
+
+function refreshSettingsControls() {
+  if (!settingsBody) return;
+  const canEdit = isWorkspaceReady();
+  settingsBody
+    .querySelectorAll('#profile-form input, #profile-form button, #backup-all, #restore-all, #start-fresh')
+    .forEach((element) => (element.disabled = !canEdit));
+}
+
 function renderCloudAuth(body = settingsBody) {
   const panel = body?.querySelector('#cloud-auth-panel');
   if (!panel) return;
   if (!firebaseAvailable) {
     panel.innerHTML = firebaseUnavailableReason
-      ? `<strong>Cloud account unavailable.</strong><p class="small-text">${escapeHTML(firebaseUnavailableReason)} Local use remains available. Reload this page while online to retry.</p>`
-      : '<strong>Preparing Firebase account…</strong><p class="small-text">You can continue with your local workspace while the cloud module loads.</p>';
+      ? `<strong>Firebase account unavailable.</strong><p class="small-text">${escapeHTML(firebaseUnavailableReason)} Workspace data remains unavailable until Firebase reconnects. Reload this page while online to retry.</p>`
+      : '<strong>Preparing Firebase account…</strong><p class="small-text">Dashboard, Tasks, Expenses, and Work time are not available until Firebase sign-in and sync complete.</p>';
     return;
   }
   if (!authReady) {
-    panel.innerHTML = '<strong>Checking your Firebase account…</strong><p class="small-text">Your local workspace is not sent anywhere until you sign in.</p>';
+    panel.innerHTML = '<strong>Checking your Firebase account…</strong><p class="small-text">Workspace data is read from Firebase only.</p>';
     return;
   }
   if (firebaseUser) {
-    panel.innerHTML = `<strong>Signed in as ${escapeHTML(firebaseUser.email || 'Firebase user')}</strong><p class="small-text">Your tasks, expenses, and work records sync under your account. Files and local access settings are not uploaded.</p><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p><button class="btn small" type="button" id="firebase-sign-out">Sign out</button>`;
+    panel.innerHTML = `<strong>Signed in as ${escapeHTML(firebaseUser.email || 'Firebase user')}</strong><p class="small-text">Dashboard, tasks, expenses, and work records are loaded from and saved to Firebase only. Firebase sign-in state is managed by Firebase Authentication; File tab storage is unchanged.</p><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p><button class="btn small" type="button" id="firebase-sign-out">Sign out</button>`;
     panel.querySelector('#firebase-sign-out').onclick = async (event) => {
       event.currentTarget.disabled = true;
       try {
         await firebaseModule.signOutUser();
-        toast('Signed out. This browser is now using its local workspace.');
+        toast('Signed out. Workspace data is no longer available on this device.');
       } catch (error) {
         toast(firebaseErrorMessage(error));
       } finally {
@@ -326,7 +318,7 @@ function renderCloudAuth(body = settingsBody) {
     };
     return;
   }
-  panel.innerHTML = `<strong>Sync this workspace with Firebase</strong><p class="small-text">Sign in to sync tasks, expenses, and work records privately to your own account. Files stay on this device.</p><form id="firebase-auth-form" class="form-grid"><label class="field full">Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label class="field full">Password<input name="password" type="password" autocomplete="current-password" minlength="6" maxlength="128" required></label><p class="small-text full" id="firebase-auth-error" role="alert" hidden></p><div class="full settings-actions"><button class="btn primary small" type="submit" name="action" value="signin">Sign in</button><button class="btn small" type="submit" name="action" value="create">Create account</button><button class="btn ghost small" type="submit" name="action" value="reset">Reset password</button></div></form><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p>`;
+  panel.innerHTML = `<strong>Sync this workspace with Firebase</strong><p class="small-text">Sign in to load Dashboard, Tasks, Expenses, and Work time from your private Firebase account. These app records are not saved on this device. File tab behavior is unchanged.</p><form id="firebase-auth-form" class="form-grid"><label class="field full">Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label class="field full">Password<input name="password" type="password" autocomplete="current-password" minlength="6" maxlength="128" required></label><p class="small-text full" id="firebase-auth-error" role="alert" hidden></p><div class="full settings-actions"><button class="btn primary small" type="submit" name="action" value="signin">Sign in</button><button class="btn small" type="submit" name="action" value="create">Create account</button><button class="btn ghost small" type="submit" name="action" value="reset">Reset password</button></div></form><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p>`;
   panel.querySelector('button[value="reset"]').formNoValidate = true;
   panel.querySelector('#firebase-auth-form').onsubmit = async (event) => {
     event.preventDefault();
@@ -358,42 +350,29 @@ function renderCloudAuth(body = settingsBody) {
     }
   };
 }
-function activateWorkspace(user, workspaceIdOverride = null) {
-  clearTimeout(authFallbackTimer);
-  authFallbackTimer = null;
+function activateWorkspace(user) {
   const previousWorkspaceId = activeWorkspaceId;
-  const nextUid = workspaceIdOverride ?? user?.uid ?? null;
+  const nextUid = user?.uid ?? null;
   const changed = !authReady || previousWorkspaceId !== nextUid;
   activeWorkspaceId = nextUid;
   firebaseUser = user || null;
   authReady = true;
-  if (user) rememberFirebaseUserId(user.uid);
-  else if (changed && previousWorkspaceId && workspaceIdOverride === null)
-    rememberFirebaseUserId(null);
   if (changed) {
     workspaceTransition = true;
     try {
       firebaseUnsubscribe();
       firebaseUnsubscribe = () => {};
       selectWorkspace(nextUid);
-      if (user?.email && !getState().profile.email) {
-        update((state) => {
-          state.profile.email = user.email;
-        }, { preserveDemo: true });
-      }
-      try {
-        cleanup();
-      } catch (error) {
-        toast(error.message);
-      }
+      cleanedWorkspaceId = null;
+      profileEmailSetFor = null;
     } finally {
       workspaceTransition = false;
     }
     appStarted = true;
+    cloudStatus = user ? 'connecting' : 'auth-required';
+    setWorkspaceReady(false);
+    setFinanceCloudReady(false);
     render();
-    const frame = view.querySelector('iframe');
-    if (frame) frame.contentWindow?.location.reload();
-    if (!trusted()) showProfileSetup();
     if (user) {
       startCloudSync(user.uid, { onStatus: setCloudStatus })
         .then((stop) => {
@@ -401,19 +380,20 @@ function activateWorkspace(user, workspaceIdOverride = null) {
           else stop();
         })
         .catch((error) => setCloudStatus('error', error));
-    } else {
-      setCloudStatus('local');
     }
   }
   renderCloudAuth();
   const pill = document.querySelector('.local-pill');
-  if (pill) pill.textContent = firebaseUser ? 'Firebase sync' : 'Local workspace';
+  if (pill)
+    pill.textContent = isWorkspaceReady()
+      ? 'Firebase synced'
+      : firebaseUser
+        ? 'Firebase connecting'
+        : 'Sign-in required';
 }
+
 async function initializeFirebaseAuth() {
   if (firebaseAvailable || firebaseInitialization) return firebaseInitialization;
-  authFallbackTimer = setTimeout(() => {
-    if (!authReady) activateWorkspace(null, rememberedFirebaseUserId());
-  }, 1500);
   firebaseInitialization = (async () => {
     try {
       firebaseModule = await import('./script.js');
@@ -422,7 +402,7 @@ async function initializeFirebaseAuth() {
       firebaseModule.observeUser(
         (user) => activateWorkspace(user),
         (error) => {
-          if (!authReady) activateWorkspace(null, rememberedFirebaseUserId());
+          if (!authReady) activateWorkspace(null);
           renderCloudAuth();
           setCloudStatus('error', error);
         },
@@ -430,7 +410,7 @@ async function initializeFirebaseAuth() {
     } catch (error) {
       firebaseAvailable = false;
       firebaseUnavailableReason = firebaseErrorMessage(error);
-      activateWorkspace(null, rememberedFirebaseUserId());
+      activateWorkspace(null);
       renderCloudAuth();
       setCloudStatus('error', error);
     }
@@ -441,29 +421,30 @@ async function initializeFirebaseAuth() {
     firebaseInitialization = null;
   }
 }
+
 function settings() {
-  if (accessLocked) return;
   const s = getState();
   const body = modal(
     'Your workspace',
     `
     <div class="settings-note" id="cloud-auth-panel"></div>
-    <div class="settings-note">${icon('shield', 18)} <strong>Your data, your workspace.</strong><br>Edits to tasks, expenses, and work records are saved on this device first. When this device reconnects and Firebase is available, pending edits sync to your signed-in workspace and are removed locally only after Firebase confirms the write. Files remain on this device. Preview and the published site have separate storage.</div>
-    <p class="muted small-text">Your name is saved on this device and reused on future visits. It can be changed here at any time.</p><form id="profile-form" class="form-grid"><label class="field">Your name<input name="name" value="${escapeHTML(s.profile.name)}" maxlength="60" required></label><label class="field">Profile email (optional; syncs with this workspace)<input name="email" type="email" value="${escapeHTML(s.profile.email || '')}"></label><div class="full"><button class="btn primary small">Save profile</button></div></form>
-    <div class="divider"></div><h3>Keep a little peace of mind</h3><p class="muted small-text">Back up your entire workspace, including files. Browser storage can be cleared by your device. Restored workspace changes are saved locally first and sync to Firebase when available.</p><div class="settings-actions"><button class="btn" id="backup-all">${icon('upload', 15)} Export backup</button><button class="btn" id="restore-all">${icon('download', 15)} Restore backup</button><input type="file" id="backup-input" accept="application/json,.json" hidden></div>
+    <div class="settings-note">${icon('shield', 18)} <strong>Your data, your workspace.</strong><br>Dashboard, Tasks, Expenses, and Work time are loaded from and saved directly to Firebase. Editing is available only while signed in and connected; unsynced changes are not cached on this device. File tab behavior is unchanged. Preview and the published site use separate Firebase authentication sessions.</div>
+    <p class="muted small-text">Your display name is part of the Firebase workspace and is available on your signed-in devices.</p><form id="profile-form" class="form-grid"><label class="field">Your name<input name="name" value="${escapeHTML(s.profile.name)}" maxlength="60" required></label><label class="field">Profile email (optional; syncs with this workspace)<input name="email" type="email" value="${escapeHTML(s.profile.email || '')}"></label><div class="full"><button class="btn primary small">Save profile</button></div></form>
+    <div class="divider"></div><h3>Keep a little peace of mind</h3><p class="muted small-text">Back up your entire workspace, including files. The downloaded backup is a user-requested file. Restored Dashboard, Tasks, Expenses, and Work time data is written to Firebase after confirmation.</p><div class="settings-actions"><button class="btn" id="backup-all">${icon('upload', 15)} Export backup</button><button class="btn" id="restore-all">${icon('download', 15)} Restore backup</button><input type="file" id="backup-input" accept="application/json,.json" hidden></div>
     <div class="divider"></div><h3>A space on your home screen</h3><p class="muted small-text">Install My Dock for an app-like, offline-ready workspace. On Safari, use Share → Add to Home Screen (iPhone), or File → Add to Dock (Mac). Other browsers may offer an install button in their address bar.</p><button class="btn" id="install-app">${icon('plus', 15)} Install My Dock</button>
-    <div class="divider"></div><h3>Local access</h3><p class="muted small-text">No local password is used. Anyone with access to this browser profile can open its local data. Firebase authentication remains separate.</p>
+    <div class="divider"></div><h3>Local access</h3><p class="muted small-text">Firebase Authentication controls access to Dashboard, Tasks, Expenses, and Work time. The app does not cache those records on this device.</p>
     <div class="divider"></div><h3>Make it yours</h3>
     <p class="muted small-text">${s.demo
       ? 'This workspace contains sample data from an earlier version. Start fresh to clear tasks, transactions and shifts.'
-      : 'This is your personal workspace.'} Completed tasks expire after 30 days; work records expire after one year, checked when you open the app.</p>
+      : 'This is your personal workspace.'} Completed tasks expire after 30 days; work records expire after one year, checked in the Firebase workspace.</p>
     <div class="settings-actions">
       <button class="btn danger" id="start-fresh">Start fresh</button>
     </div>
-    <p class="muted" style="font-size:10px;margin:20px 0 0">My Dock 1.0 · Saved on this origin · Weather by Open-Meteo<br>Files are kept in IndexedDB. Workspace data is cached locally and synced to Firebase after sign-in.</p>`,
+    <p class="muted" style="font-size:10px;margin:20px 0 0">My Dock 1.0 · Dashboard, Tasks, Expenses, and Work time: Firebase only · Weather by Open-Meteo<br>File tab storage is unchanged. The app shell may be cached for offline launch; workspace records are not.</p>`,
   );
   settingsBody = body;
   renderCloudAuth(body);
+  refreshSettingsControls();
   body.querySelector('#profile-form').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -471,7 +452,7 @@ function settings() {
       s.profile.name = String(f.get('name')).trim() || 'Friend';
       s.profile.email = String(f.get('email'));
     });
-    toast('Profile saved on this device.');
+    toast('Profile saved to Firebase.');
   };
   body.querySelector('#backup-all').onclick = async (e) => {
     const b = e.currentTarget;
@@ -517,14 +498,10 @@ function settings() {
         await importFiles(oldFiles);
         throw err;
       }
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const key = localStorage.key(i);
-        if (key?.startsWith('mydock:draft:')) localStorage.removeItem(key);
-      }
       cleanup();
       closeModal();
       render();
-      toast('Your backup has been restored on this device.');
+      toast('Backup restored to your Firebase workspace.');
     } catch (err) {
       toast(err.message);
     } finally {
@@ -543,7 +520,7 @@ function settings() {
   body.querySelector('#start-fresh').onclick = async () => {
     if (
       window.confirm(
-        'Remove all tasks, transactions, shifts and opening balances? Local files and your profile are kept. Export a backup first.',
+        'Remove all tasks, transactions, shifts and opening balances from your Firebase workspace? File tab data and your profile are kept. Export a backup first.',
       )
     ) {
       emptyWorkspace();

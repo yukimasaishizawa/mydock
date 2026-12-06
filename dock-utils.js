@@ -1,5 +1,3 @@
-const STATE_KEY = 'mydock:state:v1';
-
 export function publishToolHeight() {
   if (window.parent === window) return;
   const height = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
@@ -52,7 +50,3 @@ export function notifyLocalStateChanged() {
   window.dispatchEvent(new CustomEvent('dock:change'));
 }
 
-export function readLocalState() {
-  const raw = localStorage.getItem(STATE_KEY);
-  return raw ? JSON.parse(raw) : null;
-}
