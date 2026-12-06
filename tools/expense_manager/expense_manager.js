@@ -3,6 +3,7 @@ import {
   hydrateFinanceState,
   isFinanceCloudReady,
   setFinanceCloudReady,
+  isWorkspaceReady,
   subscribe,
   uid,
   dateKey,
@@ -21,7 +22,7 @@ const root = document.getElementById('expense-tool');
 let month = dateKey().slice(0, 7);
 let balancesVisible = false;
 let filters = { search: '', type: 'all', category: 'all', account: 'all' };
-let firebaseSyncStatus = 'local';
+let firebaseSyncStatus = 'connecting';
 
 function isDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -128,7 +129,7 @@ function showError(element, message) {
 }
 
 function isExpenseEditingReady() {
-  return true;
+  return isWorkspaceReady() && navigator.onLine && !['error', 'connecting'].includes(firebaseSyncStatus);
 }
 
 function save(mutator, message, errorElement) {
@@ -227,19 +228,19 @@ function render(state = getState()) {
   cloudStatus.hidden = isFinanceCloudReady() && firebaseSyncStatus === 'synced';
   if (!navigator.onLine) {
     cloudStatus.textContent =
-      'Offline — expense changes are saved on this device and will sync when Firebase is available.';
+      'Offline — expense data is unavailable. Reconnect to Firebase before viewing or editing.';
   } else if (firebaseSyncStatus === 'error') {
     cloudStatus.textContent =
-      'Firebase sync is unavailable. You can keep editing; pending changes stay on this device until sync is confirmed.';
+      'Firebase sync is unavailable. Editing is disabled; no expense changes are cached on this device.';
   } else if (firebaseSyncStatus === 'connecting' || firebaseSyncStatus === 'syncing') {
     cloudStatus.textContent =
-      'Connecting to Firebase. Your edits are saved locally while the workspace syncs.';
+      'Connecting to Firebase. Editing is disabled until the workspace is available.';
   } else if (firebaseSyncStatus === 'synced') {
     cloudStatus.textContent =
-      'Your Firebase workspace is synced. New edits are saved locally first and then synced.';
+      'Your workspace is synced with Firebase. Changes are written directly to Firebase.';
   } else {
     cloudStatus.textContent =
-      'Local workspace — expense changes stay on this device until you sign in to Firebase and sync.';
+      'Sign in to Firebase and complete the initial sync to view or edit expenses.';
   }
   root.querySelectorAll('#transaction-form input, #transaction-form select, #transaction-form button').forEach(
     (element) => (element.disabled = !cloudReady),
@@ -529,7 +530,7 @@ function init() {
   window.addEventListener('dock:storage-error', (event) =>
     showError(
       root.querySelector('#tool-storage-error'),
-      String(event.detail || 'Browser storage is unavailable. Export a backup before closing.'),
+      String(event.detail || 'Firebase is unavailable. Reconnect before changing this data.'),
     ),
   );
   window.addEventListener('message', (event) => {
@@ -539,10 +540,10 @@ function init() {
       event.data?.type !== 'mydock:finance-state'
     )
       return;
-    firebaseSyncStatus = String(event.data.status || 'local');
+    firebaseSyncStatus = String(event.data.status || 'connecting');
     setFinanceCloudReady(!!event.data.ready);
     try {
-      hydrateFinanceState(event.data.transactions, event.data.accounts);
+      hydrateFinanceState(event.data.transactions, event.data.accounts, !!event.data.ready);
     } catch {
       firebaseSyncStatus = 'error';
       render();
