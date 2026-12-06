@@ -498,15 +498,27 @@ function init() {
   };
   root.querySelector('#hourly-rate').oninput = () => {
     rateDirty = true;
+    showError(root.querySelector('#rate-error'), '');
   };
-  root.querySelector('#rate-form').onsubmit = (event) => {
+  const rateForm = root.querySelector('#rate-form');
+  const rateInput = root.querySelector('#hourly-rate');
+  rateInput.onchange = () => {
+    if (rateDirty) rateForm.requestSubmit();
+  };
+  rateForm.onsubmit = (event) => {
     event.preventDefault();
-    const input = root.querySelector('#hourly-rate');
+    const input = rateInput;
     const rate = Number(input.value);
     const error = root.querySelector('#rate-error');
     if (input.value.trim() === '' || !Number.isSafeInteger(rate) || rate < 0 || rate > 1000000) {
       showError(error, 'Enter a whole-yen hourly rate from 0 to 1,000,000 JPY.');
       input.focus();
+      return;
+    }
+    if (rate === getState().hourlyRate) {
+      rateDirty = false;
+      input.value = String(rate);
+      showError(error, '');
       return;
     }
     if (
