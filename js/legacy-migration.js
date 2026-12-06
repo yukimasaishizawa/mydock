@@ -177,8 +177,14 @@ export function readLegacyWorkspace(userId) {
 
 export function mergeLegacyWorkspace(remoteState, legacy) {
   let merged = clone(remoteState || emptyWorkspaceState());
-  for (const candidate of legacy.stateCandidates) merged = mergeWorkspace(merged, candidate);
-  for (const queue of legacy.queues) merged = applyQueue(merged, queue.value, queue.key);
+  for (const candidate of legacy.stateCandidates) {
+    if (candidate.demo) continue;
+    merged = mergeWorkspace(merged, candidate);
+  }
+  for (const queue of legacy.queues) {
+    if (queue.value?.fields?.demo === true) continue;
+    merged = applyQueue(merged, queue.value, queue.key);
+  }
 
   const tasks = new Map(merged.tasks.map((task) => [task.id, task]));
   const orphanDrafts = { ...(merged.legacyDrafts || {}) };

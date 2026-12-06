@@ -57,6 +57,20 @@ function fingerprint(state) {
 
 const same = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
 
+function clearDemoWorkspace(state) {
+  if (!state.demo) return false;
+  const empty = emptyWorkspaceState();
+  state.demo = false;
+  state.tasks = empty.tasks;
+  state.focusId = null;
+  state.pinnedIds = empty.pinnedIds;
+  state.transactions = empty.transactions;
+  state.accounts = empty.accounts;
+  state.shifts = empty.shifts;
+  state.hourlyRate = empty.hourlyRate;
+  return true;
+}
+
 function mergeCollection(baseItems, localItems, remoteItems, keyName) {
   const base = new Map(baseItems.map((item) => [item[keyName], item]));
   const local = new Map(localItems.map((item) => [item[keyName], item]));
@@ -289,10 +303,16 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       const hasRemoteState = !!rootValue.state;
       let remoteState;
       let legacy;
+      let rawRemoteFingerprint = '';
+      let remoteDemoCleanup = false;
       try {
         remoteState = hasRemoteState
           ? validateState(restoreNullDefaults(rootValue.state))
           : emptyWorkspaceState();
+        if (hasRemoteState) {
+          rawRemoteFingerprint = fingerprint(remoteState);
+          remoteDemoCleanup = clearDemoWorkspace(remoteState);
+        }
         legacy = readLegacyWorkspace(userId);
       } catch (error) {
         onStatus('error', error);
@@ -304,7 +324,8 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
         let initialNeedsCleanup = false;
         try {
           initialState = mergeLegacyWorkspace(remoteState, legacy);
-          initialNeedsCleanup = pruneExpiredWorkspace(initialState);
+          const workspacePruned = pruneExpiredWorkspace(initialState);
+          initialNeedsCleanup = remoteDemoCleanup || workspacePruned;
         } catch (error) {
           onStatus('error', new Error(`Old device data could not be merged safely: ${error.message}`));
           return;
@@ -345,8 +366,7 @@ export async function startCloudSync(userId, { onStatus = () => {} } = {}) {
       }
 
       if (!hasRemoteState) return;
-      const rawRemoteFingerprint = fingerprint(remoteState);
-      const remoteNeedsCleanup = pruneExpiredWorkspace(remoteState);
+      const remoteNeedsCleanup = remoteDemoCleanup || pruneExpiredWorkspace(remoteState);
       const remoteFingerprint = fingerprint(remoteState);
 
       if (rawRemoteFingerprint === lastWriteFingerprint) {
