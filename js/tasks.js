@@ -1,10 +1,12 @@
 import { getState, update, uid, dateKey, elapsed, formatDuration } from './storage.js';
 import { icon, escapeHTML, toast, modal, closeModal, markdown, emptyState } from './ui.js';
+import { datePickerField, mountDatePicker, todayKey } from './date-picker.js';
 
 const TAGS = ['Work', 'Study', 'Hobby'];
 const filters = { tag: 'All', query: '', completedOpen: false };
 const viewBindings = new WeakMap();
 let activeDetail = null;
+let newTaskDatePicker = null;
 const esc = (value) => escapeHTML(String(value ?? ''));
 const findTask = (id) => getState().tasks.find((task) => task.id === id);
 
@@ -358,7 +360,7 @@ export function renderTasks(container) {
       <form class="card form-grid" id="new-task-form" data-new-task hidden>
         <div class="field full"><label for="new-task-title">Task name</label><input id="new-task-title" name="title" required maxlength="200" placeholder="What would you like to work on?" autocomplete="off"></div>
         <div class="field"><label for="new-task-tag">Tag</label><select id="new-task-tag" name="tag">${TAGS.map((tag) => `<option>${tag}</option>`).join('')}</select></div>
-        <div class="field"><label for="new-task-due">Due date <span class="muted">(optional)</span></label><input id="new-task-due" name="due" type="date"></div>
+        ${datePickerField({ label: 'Deadline', name: 'due', optional: true })}
         <div class="row gap full"><button type="submit" class="btn primary">${icon('plus', 16)} Add task</button><button type="button" class="btn ghost" data-action="hide-new">Cancel</button></div>
       </form>
       <div class="file-toolbar task-toolbar row between"><div class="segmented" role="group" aria-label="Filter tasks by tag">${['All', ...TAGS, 'Trash'].map((tag) => `<button type="button" data-tag-filter="${tag}" aria-pressed="${filters.tag === tag}" class="${filters.tag === tag ? 'active' : ''}">${tag}</button>`).join('')}</div><div class="field task-search"><label for="task-search" class="muted">Search tasks</label><input type="search" id="task-search" data-task-search value="${esc(filters.query)}" placeholder="Search tasks, notes, or logs…" autocomplete="off"></div></div>
@@ -367,6 +369,7 @@ export function renderTasks(container) {
     root = container.querySelector('[data-tasks-view]');
   }
   if (!viewBindings.has(root)) {
+    newTaskDatePicker = mountDatePicker(root.querySelector('[data-new-task] [data-date-picker]'));
     const click = (event) => {
       const filter = event.target.closest('[data-tag-filter]');
       if (filter && root.contains(filter)) {
@@ -466,6 +469,7 @@ export function renderTasks(container) {
         return;
       }
       form.reset();
+      newTaskDatePicker?.setValue(todayKey());
       showNewTask(root, false);
       refreshView(root);
       toast('Task added. Make room for focus.');
@@ -581,7 +585,7 @@ export function openTask(id) {
     `<div class="task-detail" data-task-detail>
     <div class="card-head"><p class="eyebrow">YOUR NEXT SMALL WIN</p><h2 data-detail-title>${esc(task.title)}</h2><p class="muted" data-detail-due>${esc(dueLabel(task))}</p></div>
     <section class="card" data-detail-controls aria-label="Task timer and status">${detailControls(task)}</section>
-    <form class="form-grid" data-edit-task><div class="field full"><label for="detail-title-${suffix}">Task name</label><input id="detail-title-${suffix}" name="title" required maxlength="200" value="${esc(task.title)}" autocomplete="off"></div><div class="field"><label for="detail-tag-${suffix}">Tag</label><select id="detail-tag-${suffix}" name="tag">${TAGS.map((tag) => `<option${task.tag === tag ? ' selected' : ''}>${tag}</option>`).join('')}</select></div><div class="field"><label for="detail-due-${suffix}">Due date <span class="muted">(optional)</span></label><input id="detail-due-${suffix}" name="due" type="date" value="${esc(task.due || '')}"></div><div class="full row gap"><button type="submit" class="btn small">${icon('check', 16)} Save details</button><span class="muted" data-details-status role="status"></span></div></form>
+    <form class="form-grid" data-edit-task><div class="field full"><label for="detail-title-${suffix}">Task name</label><input id="detail-title-${suffix}" name="title" required maxlength="200" value="${esc(task.title)}" autocomplete="off"></div><div class="field"><label for="detail-tag-${suffix}">Tag</label><select id="detail-tag-${suffix}" name="tag">${TAGS.map((tag) => `<option${task.tag === tag ? ' selected' : ''}>${tag}</option>`).join('')}</select></div>${datePickerField({ label: 'Deadline', name: 'due', value: task.due || todayKey(), optional: true })}<div class="full row gap"><button type="submit" class="btn small">${icon('check', 16)} Save details</button><span class="muted" data-details-status role="status"></span></div></form>
     <div class="divider"></div><div class="detail-grid">
       <section aria-labelledby="notes-heading-${suffix}"><div class="section-title row between"><h3 id="notes-heading-${suffix}">Notes</h3><div class="segmented" role="tablist" aria-label="Note mode"><button type="button" class="active" role="tab" id="note-edit-tab-${suffix}" aria-selected="true" aria-controls="note-editor-${suffix}" data-note-mode="edit">${icon('edit', 15)} Edit</button><button type="button" role="tab" id="note-preview-tab-${suffix}" aria-selected="false" aria-controls="note-preview-${suffix}" tabindex="-1" data-note-mode="preview">${icon('eye', 15)} Preview</button></div></div>
       <label class="muted" for="note-editor-${suffix}">Markdown notes · headings, lists, links, and code</label><textarea class="note-input" id="note-editor-${suffix}" data-note-input rows="13" aria-labelledby="notes-heading-${suffix}" placeholder="A little context, a plan, or a useful link…">${esc(notes)}</textarea><div class="markdown note-preview" id="note-preview-${suffix}" data-note-preview role="tabpanel" aria-labelledby="note-preview-tab-${suffix}" hidden></div><div class="row between gap"><span class="muted" data-note-status role="status"></span><button class="btn primary small" type="button" data-detail-action="apply-notes">${icon('check', 16)} Apply</button></div></section>
@@ -599,6 +603,7 @@ export function openTask(id) {
     preview: false,
   };
   activeDetail = detail;
+  mountDatePicker(root.querySelector('[data-edit-task] [data-date-picker]'));
   const options = { signal: detail.abort.signal };
   noteStatus(detail, task);
 
