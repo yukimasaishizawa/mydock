@@ -12,6 +12,7 @@ import {
 } from '../../js/storage.js';
 import { icon, escapeHTML, toast, modal, closeModal, emptyState } from '../../js/ui.js';
 import { observeToolHeight } from '../../dock-utils.js';
+import { datePickerField, mountDatePicker } from '../../js/date-picker.js';
 
 const ACCOUNTS = ['Bank', 'Cash', 'Savings'];
 const CATEGORIES = ['Food', 'Transport', 'Shopping', 'Home', 'Salary', 'Other'];
@@ -420,7 +421,13 @@ function init() {
   });
   root.querySelector('#expense-month').value = month;
   const form = root.querySelector('#transaction-form');
-  form.elements.namedItem('date').value = dateKey();
+  const datePickerHost = root.querySelector('[data-expense-date-picker]');
+  datePickerHost.innerHTML = datePickerField({
+    label: 'Date',
+    name: 'date',
+    value: dateKey(),
+  });
+  mountDatePicker(datePickerHost.querySelector('[data-date-picker]'));
   form.onsubmit = (event) => {
     event.preventDefault();
     const values = new FormData(form);
