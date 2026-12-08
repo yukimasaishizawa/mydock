@@ -42,10 +42,7 @@ function isMonth(value) {
   return typeof value === 'string' && /^(19\d{2}|[2-9]\d{3})-(0[1-9]|1[0-2])$/.test(value);
 }
 function monthLabel(value) {
-  return new Date(`${value}-01T12:00:00`).toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-  });
+  return value;
 }
 function prettyDate(value) {
   return new Date(`${value}T12:00:00`).toLocaleDateString('en-US', {

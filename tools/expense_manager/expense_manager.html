@@ -45,8 +45,16 @@
           </button>
           <label class="field tool-month-field" for="expense-month"
             ><span class="tool-sr-only">Month</span
-            ><input id="expense-month" type="month" min="1900-01" max="9999-12" required
-          /></label>
+            ><input
+              id="expense-month"
+              type="text"
+              inputmode="text"
+              maxlength="7"
+              placeholder="YYYY-MM"
+              aria-label="Month in YYYY-MM format"
+              autocomplete="off"
+              required
+            /></label>
           <button type="button" class="icon-btn" id="expense-next" aria-label="Next month">
             <span data-icon="arrow"></span>
           </button>
