@@ -39,10 +39,7 @@ function safeText(value) {
   return escapeHTML(value);
 }
 function monthLabel(value) {
-  return new Date(`${value}-01T12:00:00`).toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-  });
+  return value;
 }
 function prettyDate(value, full = false) {
   return new Date(`${value}T12:00:00`).toLocaleDateString('en-US', {

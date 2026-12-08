@@ -80,8 +80,16 @@
           </button>
           <label class="field tool-month-field" for="work-month"
             ><span class="tool-sr-only">Month</span
-            ><input id="work-month" type="month" min="1900-01" max="9999-12" required
-          /></label>
+            ><input
+              id="work-month"
+              type="text"
+              inputmode="text"
+              maxlength="7"
+              placeholder="YYYY-MM"
+              aria-label="Month in YYYY-MM format"
+              autocomplete="off"
+              required
+            /></label>
           <button type="button" class="icon-btn" id="work-next" aria-label="Next month">
             <span data-icon="arrow"></span>
           </button>
