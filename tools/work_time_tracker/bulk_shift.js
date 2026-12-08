@@ -46,7 +46,7 @@ const formatNumericTime = (input) => {
 };
 
 export function openBulkShift(defaultDate) {
-  const dates = new Set(validDate(defaultDate) ? [defaultDate] : []);
+  const dates = new Set();
   let month = validDate(defaultDate) ? defaultDate.slice(0, 7) : new Date().toISOString().slice(0, 7);
   const content = modal(
     'Add shifts · multiple dates',
