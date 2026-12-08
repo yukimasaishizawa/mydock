@@ -423,3 +423,53 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .date-picker-footer .btn {
   flex: 0 0 auto;
 }
+
+
+/* Repository sidebar tree: align folder icons and show the current path as its root row. */
+.repo-folder-tree {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+}
+.repo-folder-children {
+  display: grid;
+  gap: 3px;
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.file-sidebar .repo-folder-node {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 8px;
+}
+.repo-folder-icon {
+  display: inline-flex;
+  width: 20px;
+  min-height: 20px;
+  align-items: center;
+  justify-content: center;
+}
+.repo-folder-icon svg {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+}
+.repo-folder-name {
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (max-width: 760px) {
+  .file-sidebar .repo-folder-tree {
+    width: max-content;
+    min-width: 100%;
+    flex: 0 0 auto;
+  }
+}
