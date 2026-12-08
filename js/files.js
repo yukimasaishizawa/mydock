@@ -515,13 +515,39 @@ export async function renderFiles(container, { user } = {}) {
   const drawRepository = () => {
     repoCrumbs();
     const folders = repoEntries.filter((entry) => entry.type === 'dir');
+    const currentFolderName = repoPath.split('/').filter(Boolean).at(-1) || 'database';
+    const childFolders = folders
+      .map(
+        (entry) =>
+          `<button class="btn ghost repo-folder-node" type="button" data-repo-open="${escapeHTML(entry.path)}">
+            <span class="repo-folder-icon">${icon('folder', 17)}</span>
+            <span class="repo-folder-name">${escapeHTML(entry.name)}</span>
+          </button>`,
+      )
+      .join('');
     const entries = repoEntries.filter((entry) => {
       if (isHiddenRepositoryEntry(entry)) return false;
       if (!repoSearch.trim()) return true;
       const query = repoSearch.trim().toLocaleLowerCase();
       return entry.name.toLocaleLowerCase().includes(query) || entry.path.toLocaleLowerCase().includes(query);
     });
-    repoSidebar.innerHTML = `<button class="btn ghost ${!repoPath ? 'active' : ''}" type="button" data-repo-open="">${icon('folder', 17)} Repository root</button>${folders.map((entry) => `<button class="btn ghost" style="padding-left:22px" type="button" data-repo-open="${escapeHTML(entry.path)}">${icon('folder', 16)} ${escapeHTML(entry.name)}</button>`).join('')}<div class="divider"></div><div class="section-title">PRIVATE ACCESS</div><p class="muted">${user ? 'Authenticated with Firebase. Files open without per-file approval.' : 'Sign in with your Firebase account to browse.'}</p>`;
+    repoSidebar.innerHTML = `
+      <div class="repo-folder-tree">
+        <button
+          class="btn ghost repo-folder-node active"
+          type="button"
+          data-repo-open="${escapeHTML(repoPath)}"
+          aria-current="page"
+        >
+          <span class="repo-folder-icon">${icon('folder', 17)}</span>
+          <span class="repo-folder-name">${escapeHTML(currentFolderName)}</span>
+        </button>
+        ${childFolders ? `<div class="repo-folder-children">${childFolders}</div>` : ''}
+      </div>
+      <div class="divider"></div>
+      <div class="section-title">PRIVATE ACCESS</div>
+      <p class="muted">${user ? 'Authenticated with Firebase. Files open without per-file approval.' : 'Sign in with your Firebase account to browse.'}</p>
+    `;
     container.querySelectorAll('[data-repo-layout]').forEach((button) => {
       const selected = button.dataset.repoLayout === repoLayout;
       button.classList.toggle('active', selected);
