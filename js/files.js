@@ -474,9 +474,21 @@ export async function renderFiles(container, { user } = {}) {
     <section data-files-repository>
       <section class="card">
         <div class="card-head"><div><h2>yukimasaishizawa / database</h2><p class="muted small-text" style="margin:7px 0 0">Private GitHub repository · only your configured Firebase account can browse it.</p></div>${icon('lock', 18)}</div>
-        <div class="file-toolbar">
-          <div class="row"><button class="btn ghost small" type="button" data-repo-up aria-label="Go up one folder">${icon('back', 16)} Back</button><nav class="breadcrumbs" data-repo-breadcrumbs aria-label="Repository location"></nav></div>
-          <div class="row"><label class="field"><span>Search repository files</span><input type="search" data-repo-search placeholder="Search this folder…" aria-label="Search this folder"></label><button class="btn ghost small active" type="button" data-repo-layout="grid" aria-label="Grid view" aria-pressed="true">${icon('grid', 16)}</button><button class="btn ghost small" type="button" data-repo-layout="list" aria-label="List view" aria-pressed="false">${icon('list', 16)}</button></div>
+        <div class="file-toolbar repo-toolbar">
+          <div class="row repo-location-controls">
+            <button class="btn ghost small" type="button" data-repo-up aria-label="Go up one folder">${icon('back', 16)} Back</button>
+            <nav class="breadcrumbs" data-repo-breadcrumbs aria-label="Repository location"></nav>
+          </div>
+          <div class="repo-search-controls">
+            <label class="field repo-search-field">
+              <span>Search all repository files</span>
+              <input type="search" data-repo-search placeholder="Search entire repository…" aria-label="Search all repository files">
+            </label>
+            <div class="repo-view-controls" role="group" aria-label="Repository display mode">
+              <button class="btn ghost small active" type="button" data-repo-layout="grid" aria-label="Grid view" aria-pressed="true">${icon('grid', 16)} Grid</button>
+              <button class="btn ghost small" type="button" data-repo-layout="list" aria-label="List view" aria-pressed="false">${icon('list', 16)} List</button>
+            </div>
+          </div>
         </div>
         <div class="file-layout">
           <aside class="file-sidebar" data-repo-sidebar aria-label="Repository locations"></aside>
@@ -496,10 +508,15 @@ export async function renderFiles(container, { user } = {}) {
   let repoPath = '';
   let repoEntries = [];
   let repoSearch = '';
+  let repoSearchResults = null;
+  let repoSearchLoading = false;
+  let repoSearchError = '';
+  let repoSearchTimer = null;
+  let repoSearchRequest = 0;
   let repoLayout = 'grid';
   let repoRequest = 0;
   const isHiddenRepositoryEntry = (entry) =>
-    !repoPath && entry.type === 'file' && entry.path === '.gitignore';
+    entry.type === 'file' && entry.path === '.gitignore';
 
   const repoCrumbs = () => {
     const crumbs = [`<button class="btn ghost small" type="button" data-repo-open="">database</button>`];
@@ -525,12 +542,10 @@ export async function renderFiles(container, { user } = {}) {
           </button>`,
       )
       .join('');
-    const entries = repoEntries.filter((entry) => {
-      if (isHiddenRepositoryEntry(entry)) return false;
-      if (!repoSearch.trim()) return true;
-      const query = repoSearch.trim().toLocaleLowerCase();
-      return entry.name.toLocaleLowerCase().includes(query) || entry.path.toLocaleLowerCase().includes(query);
-    });
+    const searchQuery = repoSearch.trim();
+    const entries = searchQuery
+      ? (repoSearchResults || []).filter((entry) => !isHiddenRepositoryEntry(entry))
+      : repoEntries.filter((entry) => !isHiddenRepositoryEntry(entry));
     repoSidebar.innerHTML = `
       <div class="repo-folder-tree">
         <button
@@ -557,8 +572,16 @@ export async function renderFiles(container, { user } = {}) {
       repoResults.innerHTML = '<div class="empty-state"><h3>Firebase sign-in required</h3><p>Sign in from Workspace settings to browse the private repository.</p></div>';
       return;
     }
+    if (searchQuery && repoSearchLoading) {
+      repoResults.innerHTML = '<div class="empty-state">Searching all repository files…</div>';
+      return;
+    }
+    if (searchQuery && repoSearchError) {
+      repoResults.innerHTML = `<div class="empty-state"><h3>Search unavailable</h3><p class="muted">${escapeHTML(repoSearchError)}</p></div>`;
+      return;
+    }
     if (!entries.length) {
-      repoResults.innerHTML = `<div class="empty-state">${icon('folder', 34)}<h3>${repoSearch ? 'No matching items' : 'This folder is empty'}</h3><p class="muted">${repoSearch ? 'Try another search.' : 'There are no files or folders here.'}</p></div>`;
+      repoResults.innerHTML = `<div class="empty-state">${icon('folder', 34)}<h3>${searchQuery ? 'No matching files' : 'This folder is empty'}</h3><p class="muted">${searchQuery ? 'Try another search term.' : 'There are no files or folders here.'}</p></div>`;
       return;
     }
     if (repoLayout === 'list') {
@@ -567,7 +590,7 @@ export async function renderFiles(container, { user } = {}) {
         const name = escapeHTML(entry.name);
         if (entry.type === 'dir') return `<tr><td><button class="btn ghost small" type="button" data-repo-open="${path}">${icon('folder', 16)} ${name}</button></td><td>Folder</td><td>—</td><td><button class="btn ghost small" type="button" data-repo-open="${path}">Open</button></td></tr>`;
         const type = entry.name.includes('.') ? escapeHTML(entry.name.split('.').pop().toUpperCase()) : 'FILE';
-        return `<tr><td><button class="btn ghost small" type="button" data-repo-open-file="${path}">${icon('file', 16)} ${name}</button></td><td>${type}</td><td>${escapeHTML(formatSize(entry.size))}</td><td><button class="btn small" type="button" data-repo-preview="${path}">${icon('eye', 15)} Preview</button></td></tr>`;
+        return `<tr><td><button class="btn ghost small" type="button" data-repo-open-file="${path}">${icon('file', 16)} ${name}</button>${searchQuery ? `<div class="muted file-search-path">${path}</div>` : ''}</td><td>${type}</td><td>${escapeHTML(formatSize(entry.size))}</td><td><button class="btn small" type="button" data-repo-preview="${path}">${icon('eye', 15)} Preview</button></td></tr>`;
       }).join('')}</tbody></table></div>`;
     } else {
       repoResults.innerHTML = `<div class="file-grid">${entries.map((entry) => {
@@ -575,13 +598,25 @@ export async function renderFiles(container, { user } = {}) {
         const name = escapeHTML(entry.name);
         if (entry.type === 'dir') return `<article class="file-card"><button class="btn ghost full" type="button" data-repo-open="${path}">${icon('folder', 34)}<strong>${name}</strong></button><p class="muted">Folder</p></article>`;
         const type = entry.name.includes('.') ? escapeHTML(entry.name.split('.').pop().toUpperCase()) : 'FILE';
-        return `<article class="file-card"><button class="btn ghost full" type="button" data-repo-open-file="${path}">${icon('file', 32)}<strong>${name}</strong></button><p class="muted">${type} · ${escapeHTML(formatSize(entry.size))}</p><div class="row"><button class="btn small" type="button" data-repo-preview="${path}">${icon('eye', 15)} Preview</button></div></article>`;
+        return `<article class="file-card"><button class="btn ghost full" type="button" data-repo-open-file="${path}">${icon('file', 32)}<strong>${name}</strong></button><p class="muted">${type} · ${escapeHTML(formatSize(entry.size))}</p>${searchQuery ? `<p class="muted file-search-path">${path}</p>` : ''}<div class="row"><button class="btn small" type="button" data-repo-preview="${path}">${icon('eye', 15)} Preview</button></div></article>`;
       }).join('')}</div>`;
     }
   };
 
+  const clearRepositorySearch = () => {
+    repoSearchRequest += 1;
+    window.clearTimeout(repoSearchTimer);
+    repoSearch = '';
+    repoSearchResults = null;
+    repoSearchLoading = false;
+    repoSearchError = '';
+    const input = repoPanel.querySelector('[data-repo-search]');
+    if (input) input.value = '';
+  };
+
   const loadRepositoryDirectory = async (nextPath = repoPath) => {
     if (!user) return;
+    if (nextPath !== repoPath) clearRepositorySearch();
     const requestId = ++repoRequest;
     repoPath = nextPath;
     repoEntries = [];
@@ -616,6 +651,43 @@ export async function renderFiles(container, { user } = {}) {
       repoEntries = [];
       drawRepository();
       repoStatus.textContent = `Could not browse this folder. ${error.message || 'Check Firebase, Cloudflare, and GitHub settings.'}`;
+    }
+  };
+
+  const searchRepository = async (query, requestId) => {
+    if (!user || !query) return;
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch(
+        privateApiUrl(`/api/db/search?q=${encodeURIComponent(query)}`),
+        {
+          headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        },
+      );
+      const body = await response.text();
+      if (!response.ok || /text\/html/i.test(response.headers.get('content-type') || '')) {
+        if (
+          /text\/html/i.test(response.headers.get('content-type') || '') ||
+          /There isn't a GitHub Pages site here/i.test(body)
+        )
+          throw new Error(
+            'The request did not reach the Cloudflare Worker API. Check the Cloudflare deployment and API URL.',
+          );
+        throw new Error(body || `Repository search failed (${response.status}).`);
+      }
+      const result = JSON.parse(body);
+      if (requestId !== repoSearchRequest || !repoPanel.isConnected) return;
+      repoSearchResults = Array.isArray(result.entries) ? result.entries : [];
+      repoSearchLoading = false;
+      repoStatus.textContent = `${repoSearchResults.length} files found across ${result.repository || 'the private repository'}`;
+      drawRepository();
+    } catch (error) {
+      if (requestId !== repoSearchRequest || !repoPanel.isConnected) return;
+      repoSearchLoading = false;
+      repoSearchError = error.message || 'Check Firebase, Cloudflare, and GitHub settings.';
+      repoStatus.textContent = 'Repository-wide search could not be completed.';
+      drawRepository();
     }
   };
 
@@ -835,7 +907,24 @@ export async function renderFiles(container, { user } = {}) {
   repoPanel.addEventListener('click', onRepositoryClick, { signal });
   repoPanel.querySelector('[data-repo-search]').addEventListener('input', (event) => {
     repoSearch = event.target.value;
+    window.clearTimeout(repoSearchTimer);
+    const requestId = ++repoSearchRequest;
+    const query = repoSearch.trim();
+    repoSearchResults = null;
+    repoSearchError = '';
+    if (!query) {
+      repoSearchLoading = false;
+      repoStatus.textContent = `${repoEntries.filter((entry) => !isHiddenRepositoryEntry(entry)).length} items · current folder`;
+      drawRepository();
+      return;
+    }
+    repoSearchLoading = true;
+    repoStatus.textContent = 'Searching all repository files…';
     drawRepository();
+    repoSearchTimer = window.setTimeout(
+      () => searchRepository(query, requestId),
+      350,
+    );
   }, { signal });
 
   repoStatus.textContent = user ? 'Firebase account verified. Loading private repository…' : 'Sign in to Firebase to browse the private repository.';
