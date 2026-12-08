@@ -144,6 +144,66 @@ async function githubRequest(path, env, accept, query = '') {
   });
 }
 
+async function githubApiJson(endpoint, env) {
+  let response;
+  try {
+    response = await fetch(
+      `https://api.github.com/repos/${OWNER}/${PRIVATE_REPO}${endpoint}`,
+      {
+        headers: {
+          Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'MyDock-Private-Repository-Browser',
+        },
+      },
+    );
+  } catch {
+    return { error: textResponse('Could not connect to the private repository.', 502) };
+  }
+  if (!response.ok) return { error: repositoryError(response, 'file') };
+  try {
+    return { data: await response.json() };
+  } catch {
+    return { error: textResponse('The repository returned an invalid response.', 502) };
+  }
+}
+
+async function readRepositoryTree(treeSha, env) {
+  const files = [];
+  const pending = [{ sha: treeSha, prefix: '' }];
+
+  while (pending.length) {
+    const batch = pending.splice(0, 8);
+    const results = await Promise.all(
+      batch.map(({ sha }) => githubApiJson(`/git/trees/${encodeURIComponent(sha)}`, env)),
+    );
+    for (let index = 0; index < results.length; index += 1) {
+      const result = results[index];
+      if (result.error) return { error: result.error };
+      if (!Array.isArray(result.data.tree) || result.data.truncated)
+        return { error: textResponse('The private repository tree is too large to search completely.', 502) };
+
+      const prefix = batch[index].prefix;
+      for (const item of result.data.tree) {
+        const path = prefix ? `${prefix}/${item.path}` : item.path;
+        if (item.type === 'tree' && typeof item.sha === 'string') {
+          pending.push({ sha: item.sha, prefix: path });
+        } else if (item.type === 'blob' && isSafeRepositoryPath(path)) {
+          files.push({
+            name: path.split('/').pop(),
+            path,
+            type: 'file',
+            size: Number.isFinite(item.size) ? item.size : 0,
+            supported: true,
+          });
+        }
+      }
+    }
+  }
+
+  return { files };
+}
+
 function repositoryError(response, kind) {
   if (response.status === 404)
     return textResponse(kind === 'directory' ? 'Folder not found in the configured repository.' : 'File not found in the configured repository.', 404);
@@ -190,6 +250,67 @@ async function handleRepositoryList(request, env, auth) {
   return jsonResponse({ repository: `${OWNER}/${PRIVATE_REPO}`, path: requestedPath, entries });
 }
 
+async function handleRepositorySearch(request, env, auth) {
+  const query = new URL(request.url).searchParams.get('q')?.trim() || '';
+  if (!query || query.length > 200)
+    return textResponse('Enter a search term of 1 to 200 characters.', 400);
+
+  const repository = await githubApiJson('', env);
+  if (repository.error) return repository.error;
+  const branch = repository.data.default_branch;
+  if (typeof branch !== 'string' || !branch)
+    return textResponse('The repository default branch could not be determined.', 502);
+
+  const encodedBranch = branch.split('/').map(encodeURIComponent).join('/');
+  const ref = await githubApiJson(`/git/ref/heads/${encodedBranch}`, env);
+  if (ref.error) return ref.error;
+  const commitSha = ref.data.object?.sha;
+  if (typeof commitSha !== 'string')
+    return textResponse('The repository default branch could not be read.', 502);
+
+  const commit = await githubApiJson(`/git/commits/${encodeURIComponent(commitSha)}`, env);
+  if (commit.error) return commit.error;
+  const treeSha = commit.data.tree?.sha;
+  if (typeof treeSha !== 'string')
+    return textResponse('The repository file tree could not be read.', 502);
+
+  const recursive = await githubApiJson(
+    `/git/trees/${encodeURIComponent(treeSha)}?recursive=1`,
+    env,
+  );
+  if (recursive.error) return recursive.error;
+
+  let files;
+  if (recursive.data.truncated) {
+    const completeTree = await readRepositoryTree(treeSha, env);
+    if (completeTree.error) return completeTree.error;
+    files = completeTree.files;
+  } else if (Array.isArray(recursive.data.tree)) {
+    files = recursive.data.tree
+      .filter((item) => item.type === 'blob' && isSafeRepositoryPath(item.path))
+      .map((item) => ({
+        name: item.path.split('/').pop(),
+        path: item.path,
+        type: 'file',
+        size: Number.isFinite(item.size) ? item.size : 0,
+        supported: true,
+      }));
+  } else {
+    return textResponse('The repository returned an invalid file tree.', 502);
+  }
+
+  const normalizedQuery = query.toLocaleLowerCase();
+  const entries = files
+    .filter(
+      (file) =>
+        file.path !== '.gitignore' &&
+        file.path.toLocaleLowerCase().includes(normalizedQuery),
+    )
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  return jsonResponse({ repository: `${OWNER}/${PRIVATE_REPO}`, query, entries });
+}
+
 async function handlePrivateFile(request, env, auth) {
   const path = new URL(request.url).searchParams.get('path');
   if (!isValidFilePath(path))
@@ -216,7 +337,10 @@ async function handlePrivateFile(request, env, auth) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const isPrivateApi = url.pathname === '/api/db' || url.pathname === '/api/db/list';
+    const isPrivateApi =
+      url.pathname === '/api/db' ||
+      url.pathname === '/api/db/list' ||
+      url.pathname === '/api/db/search';
     if (!isPrivateApi) return env.ASSETS.fetch(request);
 
     if (request.method === 'OPTIONS')
@@ -251,6 +375,8 @@ export default {
       if (auth.error) response = auth.error;
       else if (url.pathname === '/api/db/list')
         response = await handleRepositoryList(request, env, auth);
+      else if (url.pathname === '/api/db/search')
+        response = await handleRepositorySearch(request, env, auth);
       else response = await handlePrivateFile(request, env, auth);
     }
 
