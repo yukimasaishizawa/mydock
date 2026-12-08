@@ -271,12 +271,13 @@ function refreshView(root) {
     String(a.due || '').localeCompare(String(b.due || '')) ||
     String(a.title).localeCompare(String(b.title));
   active.sort(byDue);
-  const dueToday = active.filter(
-    (task) => dayDistance(task.due) !== null && dayDistance(task.due) <= 0,
-  );
+  const noDue = active.filter((task) => dayDistance(task.due) === null);
+  // Keep undated tasks at the end of Today instead of moving them to a separate bottom group.
+  const dueToday = active
+    .filter((task) => dayDistance(task.due) !== null && dayDistance(task.due) <= 0)
+    .concat(noDue);
   const tomorrow = active.filter((task) => dayDistance(task.due) === 1);
   const upcoming = active.filter((task) => dayDistance(task.due) > 1);
-  const noDue = active.filter((task) => dayDistance(task.due) === null);
   const upcomingDates = [...new Set(upcoming.map((task) => task.due))];
   const state = getState();
   const pinned = active
@@ -309,7 +310,6 @@ function refreshView(root) {
         )
         .join('')}</section>`;
     }
-    groups += groupHTML('No due date', noDue, 'Room to plan');
   }
   if (!tasks.length)
     groups = emptyState(
