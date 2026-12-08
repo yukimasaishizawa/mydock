@@ -338,3 +338,88 @@ svg { flex-shrink: 0; vertical-align: middle; }
 /* Let the extra Trash label wrap instead of widening task rows on narrow phones. */
 .task-main > .row { flex-wrap: wrap; gap: 6px; }
 .trash-expiry { white-space: normal; background: #f4e7e2; color: #9e684e; }
+
+
+/* Shared single-date picker: matches the Add shift calendar in tool.css. */
+.date-picker-field {
+  min-width: 0;
+}
+.date-picker-field .date-picker-label {
+  color: #777367;
+  font-size: 12px;
+}
+.date-picker-field .bulk-calendar-picker {
+  width: 100%;
+  max-width: 420px;
+  margin: 8px auto 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.date-picker-field .bulk-calendar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.date-picker-field .bulk-calendar-heading strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.date-picker-field .bulk-calendar-weekdays,
+.date-picker-field .bulk-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.date-picker-field .bulk-calendar-weekdays {
+  margin-bottom: 4px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 9px;
+}
+.date-picker-field .bulk-calendar-weekdays span {
+  padding: 4px 0;
+}
+.date-picker-field .bulk-calendar-day,
+.date-picker-field .bulk-calendar-empty {
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1;
+}
+.date-picker-field .bulk-calendar-day {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+.date-picker-field .bulk-calendar-day:hover {
+  background: #f0eee7;
+}
+.date-picker-field .bulk-calendar-day.selected {
+  border-color: #bf7155;
+  background: var(--peach);
+  color: #9e5f49;
+  font-weight: 650;
+}
+.date-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 420px;
+  min-height: 34px;
+  margin: 7px auto 0;
+  font-size: 10px;
+}
+.date-picker-footer > span {
+  line-height: 1.5;
+}
+.date-picker-footer .btn {
+  flex: 0 0 auto;
+}
