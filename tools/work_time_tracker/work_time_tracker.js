@@ -164,7 +164,7 @@ function renderCalendar(state = getState()) {
   const [year, mon] = month.split('-').map(Number);
   const first = new Date(year, mon - 1, 1, 12);
   const days = new Date(year, mon, 0, 12).getDate();
-  const offset = (first.getDay() + 6) % 7;
+  const offset = first.getDay();
   const today = dateKey();
   const grouped = new Map();
   state.shifts

@@ -60,7 +60,7 @@ export function openBulkShift(defaultDate) {
             <button type="button" class="icon-btn" data-month-next aria-label="Next month">${icon('arrow', 16)}</button>
           </div>
           <div class="bulk-calendar-weekdays" aria-hidden="true">
-            <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+            <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
           </div>
           <div class="bulk-calendar-grid" data-bulk-calendar role="group" aria-label="Choose one or more shift dates"></div>
         </div>
@@ -114,7 +114,7 @@ export function openBulkShift(defaultDate) {
     const [year, monthNumber] = month.split('-').map(Number);
     const firstDay = new Date(year, monthNumber - 1, 1, 12);
     const dayCount = new Date(year, monthNumber, 0, 12).getDate();
-    const leadingBlanks = (firstDay.getDay() + 6) % 7;
+    const leadingBlanks = firstDay.getDay();
     const cells = Array.from(
       { length: leadingBlanks },
       () => '<span class="bulk-calendar-empty" aria-hidden="true"></span>',
