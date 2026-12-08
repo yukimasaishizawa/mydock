@@ -1,6 +1,6 @@
 import { escapeHTML, icon } from './ui.js';
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export function todayKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -64,7 +64,7 @@ export function mountDatePicker(container) {
     const [year, monthNumber] = month.split('-').map(Number);
     const firstDay = new Date(year, monthNumber - 1, 1, 12);
     const dayCount = new Date(year, monthNumber, 0, 12).getDate();
-    const leadingBlanks = (firstDay.getDay() + 6) % 7;
+    const leadingBlanks = firstDay.getDay();
     const cells = Array.from(
       { length: leadingBlanks },
       () => '<span class="bulk-calendar-empty" aria-hidden="true"></span>',
