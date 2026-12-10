@@ -176,15 +176,20 @@ export function renderDashboard(container) {
   const progressTasks = s.tasks.filter(
     (task) => !task.workShiftId && !workShiftTaskIds.has(task.id),
   );
-  const progressActive = progressTasks.filter((task) => task.status !== 'Completed');
   const completedToday = progressTasks.filter(
     (task) =>
       task.status === 'Completed' &&
       task.completedAt &&
       dateKey(new Date(task.completedAt)) === today,
   );
-  // Today's pool is today's completions plus everything still open; exclude shifts and older wins.
-  const progressTotal = progressActive.length + completedToday.length;
+  const dueTodayActive = progressTasks.filter(
+    (task) => task.status !== 'Completed' && task.due === today,
+  );
+  const completedForProgress = completedToday.filter(
+    (task) => task.due && task.due >= today,
+  );
+  // Count tasks due today, plus future-due tasks completed early today; exclude shifts and undated tasks.
+  const progressTotal = dueTodayActive.length + completedForProgress.length;
   const dueToday = active.filter((t) => t.due && t.due <= today);
   const upcoming = active.filter((t) => t.due > today).sort((a, b) => a.due.localeCompare(b.due));
   const running = s.tasks.filter((t) => t.status === 'In progress' && t.startedAt);
@@ -196,7 +201,7 @@ export function renderDashboard(container) {
   })[0];
   const focusTasks = running.length ? running : nearest ? [nearest] : [];
   const percent = progressTotal
-    ? Math.round((completedToday.length / progressTotal) * 100)
+    ? Math.round((completedForProgress.length / progressTotal) * 100)
     : 0;
   const timeByTag = Object.entries(
     trackedTodayByTag(s.tasks, today, now.getTime(), s.shifts),
@@ -233,7 +238,7 @@ export function renderDashboard(container) {
     <div class="page-head dashboard-page-head"><div><h1>${greeting}, ${escapeHTML(s.profile.name || 'friend')}<span style="color:var(--accent)">.</span></h1></div><div class="weather-mini" id="weather">${weatherHTML()}</div></div>
     <div class="dashboard-grid">
       <section class="focus-card"><div class="focus-top"><div><div class="eyebrow">${icon('clock', 13)} ${running.length ? 'IN PROGRESS NOW' : 'NEXT BY DEADLINE'}</div>${focusTasks.length ? focusTasks.map((task) => `<article class="dashboard-focus-task"><div class="row gap"><span class="tag ${escapeHTML(task.tag.toLowerCase())}">${escapeHTML(task.tag)}</span><span class="small-text muted">${escapeHTML(dueLabel(task.due))}</span></div><h2>${escapeHTML(task.title)}</h2><div class="focus-status">${escapeHTML(task.status)} · task time</div><div class="focus-bottom"><div class="focus-timer" data-elapsed="${escapeHTML(task.id)}">${formatDuration(elapsed(task))}</div><div class="row"><button class="icon-btn" data-running-details="${escapeHTML(task.id)}" aria-label="Open task details">${icon('external', 17)}</button><button class="btn primary" data-running-timer="${escapeHTML(task.id)}">${icon(task.status === 'In progress' ? 'pause' : 'play', 14)} ${task.status === 'In progress' ? 'Pause' : 'Start'}</button></div></div></article>`).join('') : '<h2>One thing at a time.</h2><p class="muted small-text">Add a task to give your day a little direction.</p>'}</div><div class="focus-orbit ${running.length ? 'running' : ''}">${icon('leaf', 32)}</div></div></section>
-      <section class="card progress-card"><div class="card-head"><h2>A little progress</h2>${icon('leaf', 17)}</div><div class="progress-body"><div class="progress-ring" style="--pct:${percent}%"><span>${percent}<small style="font-size:14px">%</small></span></div><div class="progress-key"><div><b>${completedToday.length}</b> completed today</div><div><b>${progressActive.length}</b> in your queue</div><div><b>${progressActive.filter((t) => t.status === 'In progress').length}</b> in progress</div></div></div><div class="progress-footer"><span class="dot sage"></span>${completedToday.length ? 'Small steps are still steps. Keep going.' : 'Your next small win starts here.'}</div></section>
+      <section class="card progress-card"><div class="card-head"><h2>A little progress</h2>${icon('leaf', 17)}</div><div class="progress-body"><div class="progress-ring" style="--pct:${percent}%"><span>${percent}<small style="font-size:14px">%</small></span></div><div class="progress-key"><div><b>${completedForProgress.length}</b> completed today</div><div><b>${dueTodayActive.length}</b> due today</div><div><b>${dueTodayActive.filter((t) => t.status === 'In progress').length}</b> in progress</div></div></div><div class="progress-footer"><span class="dot sage"></span>${completedForProgress.length ? 'Small steps are still steps. Keep going.' : 'Your next small win starts here.'}</div></section>
       <section class="card today-card"><div class="card-head"><h2>On your list today <span class="badge" style="margin-left:7px">${dueToday.length}</span></h2><button class="text-link" data-goto="tasks">All tasks ${icon('arrow', 13)}</button></div>${dueToday.length ? dueToday.slice(0, 4).map(compactTask).join('') : '<div class="empty-state" style="padding:20px"><p>Nothing due today. There’s room to breathe.</p><button class="btn small" data-goto="tasks">Pick your next task</button></div>'}${upcoming.length ? `<div class="row between" style="padding:15px 0;color:var(--muted);font-size:10px"><span>Up next · ${escapeHTML(upcoming[0].title)}</span><span>${dueLabel(upcoming[0].due)}</span></div>` : ''}</section>
       <section class="card time-card"><div class="card-head"><h2>Where your time goes</h2><span class="muted" style="font-size:10px">Today</span></div><div class="time-total">${hours}<small>h</small> ${String(mins).padStart(2, '0')}<small>m</small><span class="muted" style="font:10px -apple-system,sans-serif;margin-left:10px">tracked today</span></div><div class="time-bar">${total ? timeByTag.map((t) => `<span class="${t.tag.toLowerCase()}" style="width:${(t.ms / total) * 100}%" title="${t.tag}: ${formatDuration(t.ms)}"></span>`).join('') : '<span style="width:100%;background:var(--line)"></span>'}</div><div class="time-legend">${timeByTag.map((t) => `<div class="row"><span><i class="dot ${t.tag === 'Work' ? 'peach' : t.tag === 'Study' ? 'lavender' : 'sage'}"></i>${t.tag}</span><b>${(t.ms / 3600000).toFixed(1)} h</b></div>`).join('')}</div></section>
     </div>
