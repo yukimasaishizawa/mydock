@@ -19,6 +19,11 @@ import { renderTasks, openTask } from './js/tasks.js';
 import { renderFiles, exportFiles, importFiles } from './js/files.js';
 import { requestToolHeight, watchToolFrameHeight } from './dock-utils.js';
 import { startCloudSync } from './js/cloud-sync.js';
+import {
+  enableNotifications,
+  disableNotifications,
+  restoreNotificationRegistration,
+} from './js/notifications.js';
 
 selectWorkspace(null);
 const view = document.getElementById('view');
@@ -42,6 +47,8 @@ let settingsBody = null;
 let cloudStatus = 'connecting';
 let cleanedWorkspaceId = null;
 let profileEmailSetFor = null;
+let notificationStatus = '';
+let notificationBusy = false;
 function renderWorkspaceGate(container) {
   const title =
     cloudStatus === 'error'
@@ -304,7 +311,8 @@ function renderCloudAuth(body = settingsBody) {
     return;
   }
   if (firebaseUser) {
-    panel.innerHTML = `<strong>Signed in as ${escapeHTML(firebaseUser.email || 'Firebase user')}</strong><p class="small-text">Dashboard, tasks, expenses, and work records are loaded from and saved to Firebase only. Firebase sign-in state is managed by Firebase Authentication; File tab storage is unchanged.</p><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p><button class="btn small" type="button" id="firebase-sign-out">Sign out</button>`;
+    panel.innerHTML = `<strong>Signed in as ${escapeHTML(firebaseUser.email || 'Firebase user')}</strong><p class="small-text">Dashboard, tasks, expenses, and work records are loaded from and saved to Firebase only. Firebase sign-in state is managed by Firebase Authentication; File tab storage is unchanged.</p><p class="small-text" id="cloud-sync-status">${escapeHTML(cloudStatusText())}</p><div class="divider"></div><h3>Task notifications</h3><p class="small-text" id="notification-status" aria-live="polite"></p><div class="settings-actions"><button class="btn primary small" type="button" id="notification-enable">Enable on this device</button><button class="btn small" type="button" id="notification-disable">Disable on this device</button></div><p class="small-text">Notifications are sent at 6:00 and 17:00 Japan time. Browser permission is requested only after you press Enable. On iPhone or iPad, add My Dock to the Home Screen and open that installed app first; iOS/iPadOS 16.4 or later is required.</p><button class="btn small" type="button" id="firebase-sign-out">Sign out</button>`;
+    bindNotificationControls(panel);
     panel.querySelector('#firebase-sign-out').onclick = async (event) => {
       event.currentTarget.disabled = true;
       try {
@@ -374,6 +382,20 @@ function activateWorkspace(user) {
     setFinanceCloudReady(false);
     render();
     if (user) {
+      notificationStatus = '';
+      void restoreNotificationRegistration(user.uid)
+        .then((restored) => {
+          if (firebaseUser?.uid !== user.uid) return;
+          notificationStatus = restored
+            ? 'Notifications are enabled on this device and the registration is synced with Firebase.'
+            : '';
+          refreshNotificationControls();
+        })
+        .catch((error) => {
+          if (firebaseUser?.uid !== user.uid) return;
+          notificationStatus = `Notification registration could not be restored: ${error.message}`;
+          refreshNotificationControls();
+        });
       startCloudSync(user.uid, { onStatus: setCloudStatus })
         .then((stop) => {
           if (firebaseUser?.uid === user.uid) firebaseUnsubscribe = stop;
@@ -390,6 +412,70 @@ function activateWorkspace(user) {
       : firebaseUser
         ? 'Firebase connecting'
         : 'Sign-in required';
+}
+
+function notificationDefaultStatus() {
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+    return 'This browser does not support web push notifications.';
+  }
+  if (!globalThis.__MYDOCK_VAPID_KEY__) {
+    return 'Add the Firebase Web Push public key to notification-config.js before enabling notifications.';
+  }
+  if (Notification.permission === 'denied') {
+    return 'Notifications are blocked in browser settings. Allow them there, then sign in again.';
+  }
+  if (Notification.permission === 'granted') {
+    return 'Notifications are allowed by this browser. Device registration will be restored when you sign in.';
+  }
+  return 'Notifications are not enabled on this device yet.';
+}
+
+function refreshNotificationControls() {
+  const panel = settingsBody?.querySelector('#cloud-auth-panel');
+  if (!panel) return;
+  const status = panel.querySelector('#notification-status');
+  const enable = panel.querySelector('#notification-enable');
+  const disable = panel.querySelector('#notification-disable');
+  if (!status || !enable || !disable) return;
+  status.textContent = notificationStatus || notificationDefaultStatus();
+  const supported = 'Notification' in window && 'serviceWorker' in navigator;
+  const configured = Boolean(globalThis.__MYDOCK_VAPID_KEY__);
+  enable.disabled = notificationBusy || !firebaseUser || !supported || !configured;
+  disable.disabled = notificationBusy || !firebaseUser || !supported || !configured;
+}
+
+function bindNotificationControls(panel) {
+  panel.querySelector('#notification-enable').onclick = async () => {
+    notificationBusy = true;
+    refreshNotificationControls();
+    try {
+      await enableNotifications(firebaseUser.uid);
+      notificationStatus = 'Notifications are enabled on this device and the registration is synced with Firebase.';
+      toast('Task notifications enabled on this device.');
+    } catch (error) {
+      notificationStatus = error.message || 'Notifications could not be enabled.';
+      toast(notificationStatus);
+    } finally {
+      notificationBusy = false;
+      refreshNotificationControls();
+    }
+  };
+  panel.querySelector('#notification-disable').onclick = async () => {
+    notificationBusy = true;
+    refreshNotificationControls();
+    try {
+      await disableNotifications(firebaseUser.uid);
+      notificationStatus = 'Notifications are disabled on this device.';
+      toast('Task notifications disabled on this device.');
+    } catch (error) {
+      notificationStatus = error.message || 'Notifications could not be disabled.';
+      toast(notificationStatus);
+    } finally {
+      notificationBusy = false;
+      refreshNotificationControls();
+    }
+  };
+  refreshNotificationControls();
 }
 
 async function initializeFirebaseAuth() {
