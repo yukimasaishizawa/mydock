@@ -2,10 +2,10 @@ name: My Dock task notifications
 
 on:
   schedule:
-    # 06:00 JST (21:00 UTC on the previous day)
-    - cron: '0 21 * * *'
-    # 17:00 JST (08:00 UTC)
-    - cron: '0 8 * * *'
+    # 06:05 JST (21:05 UTC on the previous day)
+    - cron: '5 21 * * *'
+    # 17:05 JST (08:05 UTC)
+    - cron: '5 8 * * *'
   workflow_dispatch:
     inputs:
       type:
