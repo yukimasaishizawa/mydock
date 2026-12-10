@@ -523,7 +523,7 @@ svg { flex-shrink: 0; vertical-align: middle; }
   .repo-search-controls {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
+    gap: 0;
     width: 100%;
   }
 
