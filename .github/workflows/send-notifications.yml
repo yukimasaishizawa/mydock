@@ -1,0 +1,45 @@
+name: My Dock task notifications
+
+on:
+  schedule:
+    # 06:00 JST (21:00 UTC on the previous day)
+    - cron: '0 21 * * *'
+    # 17:00 JST (08:00 UTC)
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    inputs:
+      type:
+        description: Notification to send for a manual test
+        required: true
+        type: choice
+        options:
+          - morning
+          - evening
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mydock-task-notifications
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out My Dock
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Send scheduled task notifications
+        run: node send-notifications.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          MYDOCK_NOTIFICATION_TYPE: ${{ inputs.type || '' }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+          MYDOCK_APP_URL: https://yukimasaishizawa.github.io/mydock/
