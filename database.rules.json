@@ -11,6 +11,18 @@
           ".write": "auth != null && auth.uid === $uid"
         }
       }
+    },
+    "notificationDevices": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$deviceId": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['userId', 'token', 'updatedAt']) && newData.child('userId').val() === $uid && newData.child('token').isString() && newData.child('token').val().length <= 4096 && newData.child('updatedAt').isNumber()",
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
     }
   }
 }

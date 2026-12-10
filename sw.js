@@ -1,11 +1,13 @@
-const CACHE = 'mydock-shell-__BUILD_HASH__-v4';
+const CACHE = 'mydock-shell-__BUILD_HASH__-v5';
 const ROOT = new URL('./', self.location.href);
+const APP_URL = new URL('./index.html#tasks', ROOT).href;
 const ASSETS = [
   './index.html',
   './style.css',
   './script.js',
   './mydock.js',
   './dock-utils.js',
+  './notification-config.js',
   './manifest.json',
   './js/ui.js',
   './js/storage.js',
@@ -13,7 +15,9 @@ const ASSETS = [
   './js/cloud-sync.js',
   './js/tasks.js',
   './js/dashboard.js',
+  './js/date-picker.js',
   './js/files.js',
+  './js/notifications.js',
   './files/logo.png',
   './files/applogo.png',
   './files/applogo192.png',
@@ -31,6 +35,7 @@ const ASSETS = [
   './tools/work_time_tracker/attendance.js',
   './tools/work_time_tracker/bulk_shift.js',
 ];
+
 self.addEventListener('install', (event) =>
   event.waitUntil(
     caches.open(CACHE).then(async (cache) => {
@@ -43,6 +48,7 @@ self.addEventListener('install', (event) =>
     }),
   ),
 );
+
 self.addEventListener('activate', (event) =>
   event.waitUntil(
     caches
@@ -50,21 +56,80 @@ self.addEventListener('activate', (event) =>
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith('mydock-shell-') && k !== CACHE)
-            .map((k) => caches.delete(k)),
+            .filter((key) => key.startsWith('mydock-shell-') && key !== CACHE)
+            .map((key) => caches.delete(key)),
         ),
       )
       .then(() => self.clients.claim()),
   ),
 );
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(
+    (async () => {
+      let payload = {};
+      try {
+        payload = event.data?.json() || {};
+      } catch {
+        payload = { body: event.data?.text() || '' };
+      }
+      const data = payload.data || payload;
+      const icon = data.icon || new URL('files/applogo.png', ROOT).href;
+      const destination = safeNotificationUrl(data.url);
+      await self.registration.showNotification(data.title || 'My Dock', {
+        body: data.body || payload.notification?.body || '',
+        icon,
+        badge: icon,
+        tag: data.tag || 'mydock-task-notification',
+        data: { url: destination },
+      });
+    })(),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const destination = safeNotificationUrl(event.notification.data?.url);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+      for (const client of windows) {
+        if (typeof client.navigate === 'function') {
+          await client.navigate(destination);
+        }
+        await client.focus();
+        return;
+      }
+      await self.clients.openWindow(destination);
+    })(),
+  );
+});
+
+function safeNotificationUrl(value) {
+  try {
+    const url = new URL(value || APP_URL, ROOT);
+    if (url.origin === ROOT.origin && url.pathname.startsWith(ROOT.pathname)) {
+      return url.href;
+    }
+  } catch {
+    // Use the app's task view for malformed or external destinations.
+  }
+  return APP_URL;
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (
     event.request.method !== 'GET' ||
     url.origin !== ROOT.origin ||
     !url.pathname.startsWith(ROOT.pathname)
-  )
+  ) {
     return;
+  }
+
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request).catch(async () =>
@@ -77,6 +142,7 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
+
   if (!ASSETS.some((path) => new URL(path, ROOT).pathname === url.pathname)) return;
   event.respondWith(
     fetch(event.request)
@@ -88,16 +154,14 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() =>
-        caches
-          .match(event.request)
-          .then(
-            (cached) =>
-              cached ||
-              new Response(
-                'This page is not available offline yet. Open My Dock once while connected.',
-                { status: 503, headers: { 'Content-Type': 'text/plain' } },
-              ),
-          ),
+        caches.match(event.request).then(
+          (cached) =>
+            cached ||
+            new Response('This page is not available offline yet. Open My Dock once while connected.', {
+              status: 503,
+              headers: { 'Content-Type': 'text/plain' },
+            }),
+        ),
       ),
   );
 });
