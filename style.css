@@ -514,6 +514,7 @@ svg { flex-shrink: 0; vertical-align: middle; }
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
+    padding-bottom: 22px;
   }
 
   .repo-location-controls {
