@@ -18,6 +18,15 @@
         "$deviceId": {
           ".write": "auth != null && auth.uid === $uid",
           ".validate": "newData.hasChildren(['userId', 'token', 'updatedAt']) && newData.child('userId').val() === $uid && newData.child('token').isString() && newData.child('token').val().length <= 4096 && newData.child('updatedAt').isNumber()",
+          "userId": {
+            ".validate": "newData.isString() && newData.val() === $uid"
+          },
+          "token": {
+            ".validate": "newData.isString() && newData.val().length <= 4096"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber()"
+          },
           "$other": {
             ".validate": false
           }
