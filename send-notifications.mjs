@@ -70,6 +70,7 @@ function createAccessToken() {
       iat: now,
       exp: now + 3600,
       scope: [
+        'https://www.googleapis.com/auth/userinfo.email',
         'https://www.googleapis.com/auth/firebase.database',
         'https://www.googleapis.com/auth/firebase.messaging',
       ].join(' '),
