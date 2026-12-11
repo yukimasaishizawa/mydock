@@ -1,15 +1,10 @@
 name: My Dock task notifications
 
 on:
-  schedule:
-    # 06:05 JST (21:05 UTC on the previous day)
-    - cron: '5 21 * * *'
-    # 17:05 JST (08:05 UTC)
-    - cron: '5 8 * * *'
   workflow_dispatch:
     inputs:
       type:
-        description: Notification to send for a manual test
+        description: Notification type to send
         required: true
         type: choice
         options:
