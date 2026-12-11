@@ -150,9 +150,9 @@ export function notificationType() {
   if (selected === 'morning' || selected === 'evening') return selected;
 
   const schedule = process.env.GITHUB_EVENT_SCHEDULE;
-  if (schedule === '0 21 * * *') return 'morning';
-  if (schedule === '0 8 * * *') return 'evening';
-  throw new Error('Choose morning/evening for manual runs or use a recognized scheduled cron.');
+  if (schedule === '5 21 * * *') return 'morning';
+  if (schedule === '5 8 * * *') return 'evening';
+  throw new Error('Choose morning or evening using the workflow_dispatch input.');
 }
 
 export function userTasks(workspace) {
